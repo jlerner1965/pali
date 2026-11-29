@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacific Palisades Rebuild Tracker</title>
+<meta name="description" content="Live rebuild tracker for Pacific Palisades agents and owners: every new-home permit and finished home from City of LA records, with a map, activity feed, watchlist and export.">
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pacific Palisades Rebuild Tracker">
+<meta property="og:description" content="Every rebuild permit in Pacific Palisades, counted once per home. Look up any address.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2313263a'/%3E%3Crect x='3' y='3' width='4' height='4' fill='%23d4622a'/%3E%3Crect x='9' y='3' width='4' height='4' fill='%2352c084'/%3E%3Crect x='3' y='9' width='4' height='4' fill='%23d4622a'/%3E%3Crect x='9' y='9' width='4' height='4' fill='%232a4157'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://data.lacity.org" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow">Pacific Palisades · after the January 2025 fire</p>
+      <h1>Palisades Rebuild Tracker</h1>
+      <p class="lede"><b class="skel" data-k="homes">1,415</b> Palisades homes have a permit to rebuild, about <b class="skel" data-k="pct">30%</b> of the roughly <b data-k="destroyed">4,700</b> destroyed, and <b class="skel" data-k="finished">77</b> are finished. Permits issued in the last 90 days took a median of <b class="skel" data-k="wait90">132</b> days from application, <span data-k="dir">up from</span> <b class="skel" data-k="wait-summer">62</b> in summer 2025.</p>
+      <div class="statusrow">
+        <p class="status is-loading" id="status" aria-live="polite">Loading the latest city permit records…</p>
+        <button type="button" class="btn sm" id="refresh">Refresh now</button>
+      </div>
+      <p class="note livenote">Checks the city's permit records every 5 minutes while this page is open and updates itself when the city publishes.</p>
+    </div>
+    <figure class="progress">
+      <figcaption class="progress-cap">Progress across about <span data-k="destroyed">4,700</span> destroyed homes</figcaption>
+      <div class="pbar" id="pbar" role="img" aria-label="Rebuild progress across destroyed homes"><span class="seg fin" style="width:1.6%"></span><span class="seg perm" style="width:28.5%"></span></div>
+      <div class="pscale" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+      <dl class="plegend">
+        <div><dt><i class="k-fin"></i>Finished</dt><dd data-k="finished">77</dd></div>
+        <div><dt><i class="k-perm"></i>Permitted, not finished</dt><dd data-k="underway">1,338</dd></div>
+        <div><dt><i class="k-none"></i>No new-home permit yet</dt><dd data-k="nopermit">about 3,290</dd></div>
+      </dl>
+    </figure>
+  </div>
+</header>
+
+<div class="wrap">
+  <section class="cards" aria-label="Headline figures">
+    <div class="card">
+      <div class="lab">Homes with a rebuild permit</div>
+      <div class="big skel" data-k="homes">1,415</div>
+      <div class="sub"><span data-k="pct">30%</span> of about <span data-k="destroyed">4,700</span> destroyed homes</div>
+    </div>
+    <div class="card">
+      <div class="lab">Finished (certificate of occupancy)</div>
+      <div class="big skel" data-k="finished">77</div>
+      <div class="sub"><span data-k="pct-fin">1.6%</span> of destroyed homes · median build <span data-k="build">400</span> days</div>
+    </div>
+    <div class="card">
+      <div class="lab">New permits, last 30 days</div>
+      <div class="big skel" data-k="recent">64</div>
+      <div class="sub"><span data-k="prior">93</span> in the 30 days before</div>
+    </div>
+    <div class="card">
+      <div class="lab">Median wait for a permit</div>
+      <div class="big"><span class="skel" data-k="wait">102</span><span class="unit">days</span></div>
+      <div class="sub">Last 90 days: <span data-k="wait90">132</span> · summer 2025: <span data-k="wait-summer">62</span></div>
+    </div>
+    <div class="card">
+      <div class="lab">Typical new home</div>
+      <div class="big"><span class="skel" data-k="sqft">3,543</span><span class="unit">sq ft</span></div>
+      <div class="sub"><span data-k="adu">29</span> are also building an ADU</div>
+    </div>
+  </section>
+</div>
+
+<nav class="secnav" aria-label="Sections">
+  <div class="wrap">
+    <ul>
+      <li><a href="#new">What's new</a></li>
+      <li><a href="#lookup">Homes and map</a></li>
+      <li><a href="#pace">Pace</a></li>
+      <li><a href="#streets">Streets</a></li>
+      <li><a href="#counts">Why counts differ</a></li>
+      <li><a href="#land">Lot sales</a></li>
+      <li><a href="#process">Get a permit</a></li>
+      <li><a href="#tools">Official tools</a></li>
+    </ul>
+  </div>
+</nav>
+
+<main class="wrap">
+
+  <section class="sec" id="new">
+    <div class="sechead">
+      <h2>What's new</h2>
+      <button type="button" class="btn sm" id="copy-update">Copy client update</button>
+    </div>
+    <p class="note">Every new-home permit, home entering final inspections and home finished, newest first. Dates are the city's; it publishes in batches, so the newest records can trail today by a few days.</p>
+    <div class="since" id="since" hidden>
+      <span id="since-text"></span>
+      <span class="since-actions">
+        <button type="button" class="btn sm" id="since-show">Show in the list</button>
+        <button type="button" class="btn sm" id="since-seen">Mark as seen</button>
+      </span>
+    </div>
+    <div class="chips" role="group" aria-label="Activity period">
+      <button type="button" class="chip" data-range="7" aria-pressed="false">Latest 7 days</button>
+      <button type="button" class="chip" data-range="30" aria-pressed="true">30 days</button>
+      <button type="button" class="chip" data-range="90" aria-pressed="false">90 days</button>
+      <span class="chipsep" aria-hidden="true"></span>
+      <button type="button" class="chip" data-kind="" aria-pressed="true">All</button>
+      <button type="button" class="chip" data-kind="permit" aria-pressed="false">Permits</button>
+      <button type="button" class="chip" data-kind="final" aria-pressed="false">Final inspections</button>
+      <button type="button" class="chip" data-kind="finished" aria-pressed="false">Finished</button>
+    </div>
+    <p class="note" id="feed-count" aria-live="polite">Loading…</p>
+    <ul class="feed" id="feed"></ul>
+    <button type="button" class="btn" id="feed-more" hidden>Show more</button>
+  </section>
+
+  <section class="sec" id="lookup">
+    <h2>Homes and map</h2>
+    <p class="note">Search an address, street or permit number, then filter, sort, watch or export. Select a home for zoning, valuation and record links.</p>
+    <div class="controls">
+      <input id="q" type="search" placeholder="e.g. Haverford, 1047 Embury, Via de la Paz" aria-label="Search addresses" autocomplete="off" inputmode="search">
+      <select id="stage" aria-label="Stage">
+        <option value="">Any stage</option>
+        <option value="Permit issued">Permit issued</option>
+        <option value="Final inspections">Final inspections</option>
+        <option value="Finished">Finished</option>
+      </select>
+      <select id="since-sel" aria-label="Permit issued within">
+        <option value="">Permit issued any time</option>
+        <option value="7">Latest 7 days</option>
+        <option value="30">Latest 30 days</option>
+        <option value="90">Latest 90 days</option>
+        <option value="365">Latest 12 months</option>
+      </select>
+      <select id="sort" aria-label="Sort by">
+        <option value="">Newest permit first</option>
+        <option value="finished">Most recently finished</option>
+        <option value="sqft">Largest home</option>
+        <option value="valuation">Highest declared valuation</option>
+        <option value="wait">Longest permit wait</option>
+        <option value="address">Street, A to Z</option>
+      </select>
+    </div>
+    <div class="chips" role="group" aria-label="More filters">
+      <button type="button" class="chip" id="f-watch" aria-pressed="false">★ Watchlist <span id="watch-n">0</span></button>
+      <button type="button" class="chip" id="f-new" aria-pressed="false">New since last visit <span id="new-n">0</span></button>
+      <button type="button" class="chip" id="f-adu" aria-pressed="false">With an ADU</button>
+      <button type="button" class="chip" id="f-hill" aria-pressed="false">Hillside</button>
+      <button type="button" class="chip" id="f-clear" hidden>Clear filters</button>
+    </div>
+    <p class="note"><span id="homes-count" aria-live="polite">Loading…</span></p>
+    <p class="actions">
+      <button type="button" class="btn sm" id="export">Download CSV</button>
+      <button type="button" class="btn sm" id="copy-link">Copy link to this view</button>
+      <button type="button" class="btn sm" id="map-toggle" aria-expanded="true" aria-controls="map-wrap">Hide map</button>
+    </p>
+    <div id="map-wrap">
+      <div id="map" role="region" aria-label="Map of homes in the current list"></div>
+      <div class="key"><span><i class="k-perm"></i>Permit issued</span><span><i class="k-final"></i>Final inspections</span><span><i class="k-fin"></i>Finished</span><span id="map-note"></span></div>
+    </div>
+    <div class="scroll">
+      <table class="stack" id="homes-table">
+        <thead><tr><th>Address</th><th>Stage</th><th>Permit issued</th><th class="r">Days to permit</th><th>Finished</th><th class="r">Sq ft</th><th class="r">Declared valuation</th><th>Permit no.</th></tr></thead>
+        <tbody id="homes-body"></tbody>
+      </table>
+    </div>
+    <button type="button" class="btn" id="more" hidden>Show 100 more</button>
+    <p class="note" style="margin-top:12px">Declared valuation is the construction value the applicant wrote on the permit. It is not a sale price, an appraisal or the real build cost, and it usually runs well below all three. Your watchlist and “seen” marker are stored in this browser only.</p>
+    <p class="note">Not on the list? The City of LA hasn't issued a new-home permit there yet. Plans may still be in review, the owner may be repairing or selling, or the property is in Malibu or unincorporated LA County, which keep their own records. Use the permit number to look up inspections with LADBS.</p>
+  </section>
+
+  <section class="sec" id="pace">
+    <h2>How fast it's moving</h2>
+    <div class="grid3">
+      <div><h3>New-home permits issued each month</h3><div class="chart" id="chart-permits"></div></div>
+      <div><h3>Homes finished each month</h3><div class="chart" id="chart-finished"></div></div>
+      <div><h3>Median days from application to permit</h3><div class="chart" id="chart-wait"></div></div>
+    </div>
+    <p class="note">The current month is partial. Waits count only applications filed after the fire, by the month the permit was issued.</p>
+  </section>
+
+  <section class="sec" id="streets">
+    <h2>Streets with the most rebuilds</h2>
+    <div class="key"><span><i class="k-perm"></i>Permit issued</span><span><i class="k-fin"></i>Finished</span></div>
+    <p class="note">Select a street to see its homes in the list and on the map.</p>
+    <div class="hbars" id="streets-bars"></div>
+    <p style="margin-top:12px"><button type="button" class="btn" id="streets-all">Show all streets</button></p>
+  </section>
+
+  <section class="sec" id="counts">
+    <h2>Why other trackers show bigger numbers</h2>
+    <p>Official dashboards count permits, not homes. In ZIP 90272 alone the city has issued <b data-k="all-permits">4,365</b> wildfire-rebuild building permits across <b data-k="all-addresses">1,952</b> addresses, including grading, repairs, pools, walls and garages. One house can need several. This tracker counts each house once: <b data-k="homes">1,415</b>.</p>
+    <div class="grid2">
+      <div>
+        <h3>Wildfire-rebuild permits in 90272, by type</h3>
+        <div class="hbars" id="types-bars"></div>
+      </div>
+      <div>
+        <h3>What other dashboards report</h3>
+        <div class="scroll">
+          <table><thead><tr><th>Figure</th><th class="r">Value</th><th>Source</th></tr></thead><tbody id="dash-body"></tbody></table>
+        </div>
+        <p class="note" style="margin-top:8px">The state's summary page gives no date for its figures, and they trail the city's own permit records.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="land">
+    <h2>Lots for sale and sold</h2>
+    <p>No free public source lists Palisades sales by address, so these are the latest counts from brokers and Redfin, each with its date. They use different methods and shouldn't be added together.</p>
+    <div class="scroll">
+      <table><thead><tr><th>As of</th><th>Measure</th><th>Figure</th><th>Source</th></tr></thead><tbody id="sales-body"></tbody></table>
+    </div>
+  </section>
+
+  <section class="sec" id="process">
+    <h2>How to get a rebuild permit in the City of LA</h2>
+    <p>The steps, documents and rules for Pacific Palisades, from LADBS and the city's recovery FAQ. Malibu and unincorporated LA County run their own processes (see Official tools).</p>
+    <ol class="steps">
+      <li>
+        <h3>Confirm the lot is cleared</h3>
+        <p>Debris removal needs final sign-off before you can rebuild. The city says nearly all damaged Palisades properties now have it. Owners who opted out of the government program filed an opt-out with the County.</p>
+      </li>
+      <li>
+        <h3>Pick your path</h3>
+        <ul>
+          <li><b>Like-for-like (EO1):</b> same spot, no more than 110% of the old footprint or height (square footage isn't capped). City departments finish reviews within 30 days. The permit must be issued before Jan 13, 2032.</li>
+          <li><b>Zoning-compliant home in the Coastal Zone (EO8):</b> can exceed 110% and skips Coastal review if it meets current zoning.</li>
+          <li><b>Anything else</b> in the Coastal Zone or a Specific Plan area needs extra state and local steps. Check the “Additional” tab in ZIMAS.</li>
+          <li>SB 9 lot splits are suspended in the burn area's Very High Fire Hazard zone (EO9). Tied, merged or split lots lose EO1 and EO8.</li>
+        </ul>
+      </li>
+      <li>
+        <h3>Get plans</h3>
+        <ul>
+          <li>Your own architect, or a <a href="https://dbs.lacity.gov/sfh-standard-plan">city pre-approved Standard Plan</a> (you still contract with its designer).</li>
+          <li>Self-Certification: a California-licensed architect certifies code compliance without full LADBS plan check. Not available on geologically sensitive lots.</li>
+          <li>Optional free AI pre-check (“Know Before You Go”) before you submit.</li>
+        </ul>
+      </li>
+      <li>
+        <h3>Gather what the site needs</h3>
+        <ul>
+          <li>Hillside lots: engineering plans, and a geotechnical engineer if deeper footings are needed.</li>
+          <li>Geologically sensitive areas: geology and soils reports, reviewed by the LADBS Grading Section.</li>
+          <li>Grading plans stamped by a licensed civil engineer.</li>
+          <li>A fire hydrant within 300 feet along the fire-truck route (LAMC 57.507), or an approved alternative such as upgraded sprinklers.</li>
+          <li>Built to the 2022 California Building Code as amended by LA.</li>
+          <li>Standard Plan submittals: permit application, stamped plan copy, plot plan with setbacks, and the plan number in the work description.</li>
+        </ul>
+      </li>
+      <li>
+        <h3>Submit</h3>
+        <p>Online through <a href="https://eplanla.lacity.org">ePlanLA</a>, or in person at the LA One-Stop Rebuilding Center, 1828 Sawtelle Blvd, Los Angeles 90025, Monday to Friday 9am–5pm. Questions: Palisades Permit Concierge, 213-577-8441, palisadespermitconcierge@lacity.org.</p>
+      </li>
+      <li>
+        <h3>Fees</h3>
+        <p>City plan-check and permit fees are suspended (EO7) if you owned the property on Jan 7, 2025. Other agencies' fees can still apply. LADWP charges no encroachment fee; its $6,420 fee is only for quitclaims.</p>
+      </li>
+      <li>
+        <h3>Wait for the permit</h3>
+        <p>For homes in this tracker, the median wait from application to permit is <b data-k="wait">102</b> days, and lately <b data-k="wait90">132</b>. Hillside, coastal and non-like-for-like projects tend to take longer.</p>
+      </li>
+      <li>
+        <h3>Build and inspect</h3>
+        <p>You have 3 years from the permit date to finish. LADBS aims to inspect within two business days of a request. RVs or manufactured homes are allowed on the lot for up to 3 years or while the permit is active. Moving an LADWP pole needs an encroachment permit; inspectors respond within five business days.</p>
+      </li>
+      <li>
+        <h3>Certificate of occupancy</h3>
+        <p>Final inspections lead to the certificate of occupancy. Finished homes here took a median of <b data-k="build">400</b> days from permit to certificate. An eligible ADU can get its certificate before the main house.</p>
+      </li>
+    </ol>
+    <p class="note" style="margin-top:14px">ADUs: detached ADUs are allowed even if there wasn't one before and aren't held to the 110% limit. New detached ADUs in the Coastal Zone need 10 ft from canyon bluffs and 25 ft from coastal bluffs. Sources: <a href="https://dbs.lacity.gov/homeowners">LADBS rebuild steps</a>, <a href="https://recovery.lacity.gov/faq">City of LA recovery FAQ</a>.</p>
+  </section>
+
+  <section class="sec" id="tools">
+    <h2>Official tools</h2>
+    <ul class="tools">
+      <li><a href="https://recovery.lacity.gov/">City of LA recovery site and permit dashboard</a></li>
+      <li><a href="https://dbs.lacity.gov/homeowners">LADBS: rebuilding steps for homeowners</a></li>
+      <li><a href="https://eplanla.lacity.org">ePlanLA: submit plans online</a></li>
+      <li><a href="https://zimas.lacity.org">ZIMAS: zoning and Coastal Zone lookup</a></li>
+      <li><a href="https://data.lacity.org/d/pi9x-tg5x">LADBS open data: every permit issued</a></li>
+      <li><a href="https://gis.data.cnra.ca.gov/apps/CALFIRE-Forestry::palisades-fire-structure-status">CAL FIRE: damage status by address</a></li>
+      <li><a href="https://www.ca.gov/lafires/rebuilding-la/">State of California: Rebuilding LA dashboard</a></li>
+      <li><a href="https://recovery.lacounty.gov/rebuilding/permitting-progress-dashboard/">LA County: permitting dashboard (unincorporated areas)</a></li>
+      <li><a href="https://maliburebuilds.org/rebuild-dashboard/">City of Malibu: rebuild dashboard</a></li>
+    </ul>
+    <details>
+      <summary>How this tracker counts</summary>
+      <ul>
+        <li>Source: LADBS “Building Permits Issued from 2020 to Present” (City of LA open data), read live in your browser and re-checked every 5 minutes while the page is open. Permits whose description includes “2025 WILDFIRE REBUILD”, type New Building, use Single-Family Dwelling, ZIP 90272. If the city's server doesn't answer, the page shows a saved copy and says so.</li>
+        <li>One home per address. Dates come from the address's first new-home permit.</li>
+        <li>Finished means the city issued a certificate of occupancy. Final inspections means a certificate is in progress.</li>
+        <li>Wait is the application date to the issue date, for applications filed after Jan 7, 2025.</li>
+        <li>Left out: Malibu and unincorporated county areas, Mandeville Canyon (ZIP 90049), repair-only projects, plans still in review, and <span data-k="adu-only">128</span> addresses with only an ADU permit.</li>
+        <li>The share of destroyed homes uses the <a id="destroyed-link" href="https://www.yahoo.com/news/six-months-fires-more-800-100000120.html">LA Times count</a> of about 4,700 destroyed residential properties. Other estimates for the Palisades run higher.</li>
+        <li>Lot sales and other dashboards' figures are entered by hand with their dates and sources.</li>
+        <li>Like-for-like (EO1), hillside, zone and parcel number come straight from the permit record. Map points are the city's coordinates for the address. Map tiles: OpenStreetMap contributors.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<footer class="wrap">
+  <p>Independent concept project by <a href="https://lernerworks.com">Lerner Works</a>. Not affiliated with the City of Los Angeles. Permit data: Los Angeles Department of Building and Safety open data.</p>
+</footer>
+
+<script src="assets/core.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

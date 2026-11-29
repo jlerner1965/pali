@@ -1,0 +1,10 @@
+{
+  "name": "palisades-rebuild-tracker",
+  "private": true,
+  "description": "Pacific Palisades rebuild tracker. Static site; the build only refreshes the saved permit snapshot.",
+  "scripts": {
+    "build": "node scripts/refresh-snapshot.mjs --soft",
+    "check": "node scripts/refresh-snapshot.mjs --check"
+  },
+  "engines": { "node": ">=18" }
+}

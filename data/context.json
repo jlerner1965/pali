@@ -1,0 +1,34 @@
+{
+  "updated": "2026-11-28",
+  "destroyed": {
+    "value": 4700,
+    "label": "Residential properties destroyed in the Palisades",
+    "as_of": "2025-07",
+    "source": "Los Angeles Times analysis",
+    "url": "https://www.yahoo.com/news/six-months-fires-more-800-100000120.html"
+  },
+  "dashboards": [
+    { "label": "City of LA dashboard: applications received (all fire areas)", "value": 7555, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "City of LA dashboard: permits issued, all types", "value": 5133, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "City of LA dashboard: permits for homes, duplexes and ADUs", "value": 2150, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "City of LA dashboard: under construction", "value": 553, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "City of LA dashboard: certificates of occupancy", "value": 61, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "City of LA dashboard: average days, application to permit (homes, duplexes, ADUs)", "value": 78, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "City of Malibu dashboard: permits issued", "value": 111, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "City of Malibu dashboard: certificates of occupancy", "value": 1, "source": "State of California, Track LA's Progress (figures undated)", "url": "https://www.ca.gov/lafires/track-progress/" },
+    { "label": "Structures destroyed, whole Palisades Fire (incl. Malibu)", "value": 6837, "source": "CAL FIRE damage inspections, via NBC Los Angeles", "url": "https://nbclosangeles.com/news/california-wildfires/map-damage-assessment-eaton-palisades-fire/3620536" },
+    { "label": "Homes destroyed, whole Palisades Fire (incl. Malibu)", "value": 5419, "source": "CAL FIRE damage inspections, via NBC Los Angeles", "url": "https://nbclosangeles.com/news/california-wildfires/map-damage-assessment-eaton-palisades-fire/3620536" }
+  ],
+  "sales": [
+    { "as_of": "2026-10-30", "measure": "Burned lots sold since the fire", "value": "720", "source": "Anthony Marguleas, Amalfi Estates, via Palisades News", "url": "https://palisadesnews.com/rebuilding-the-palisades-marguleas-reports-720-lots-sold-66-occupancy-certificates-issued/" },
+    { "as_of": "2026-10-30", "measure": "Land prices compared with before the fire", "value": "About 30% lower (down 40% at the low in Aug–Sep 2025)", "source": "Anthony Marguleas, Amalfi Estates, via Palisades News", "url": "https://palisadesnews.com/rebuilding-the-palisades-marguleas-reports-720-lots-sold-66-occupancy-certificates-issued/" },
+    { "as_of": "2026-10-30", "measure": "Who is buying lots", "value": "About half developers, half owners building to live", "source": "Anthony Marguleas, Amalfi Estates, via Palisades News", "url": "https://palisadesnews.com/rebuilding-the-palisades-marguleas-reports-720-lots-sold-66-occupancy-certificates-issued/" },
+    { "as_of": "2026-09-17", "measure": "Share of burned lots that have come on the market", "value": "A little over half; more lot deals falling out of escrow", "source": "Anthony Marguleas, via The Real Deal", "url": "https://therealdeal.com/la/2026/09/17/agents-see-palisades-lot-deals-increasingly-crumble-in-escrow/" },
+    { "as_of": "2026-03", "measure": "Lots that had come on the market", "value": "683 (483 sold · 27 in escrow · 173 for sale)", "source": "Anthony Marguleas, via Circling the News", "url": "https://www.circlingthenews.com/amalif-founder-marguleas-updates-palisades-sales/" },
+    { "as_of": "2026-03", "measure": "Lots expected to come on the market eventually", "value": "About 1,475 (estimate)", "source": "Anthony Marguleas, via Circling the News", "url": "https://www.circlingthenews.com/amalif-founder-marguleas-updates-palisades-sales/" },
+    { "as_of": "2025-11-30", "measure": "Vacant lots for sale in 90272, 3 months to date", "value": "309 (a year earlier: 7)", "source": "Redfin", "url": "https://www.redfin.com/news/los-angeles-wildfires-anniversary/" },
+    { "as_of": "2025-11-30", "measure": "Vacant lots sold in 90272, 3 months to date", "value": "107 (a year earlier: 0)", "source": "Redfin", "url": "https://www.redfin.com/news/los-angeles-wildfires-anniversary/" },
+    { "as_of": "2025-11-30", "measure": "Typical lot sale price in 90272, 3 months to date", "value": "$1.6 million", "source": "Redfin", "url": "https://www.redfin.com/news/?p=83434" },
+    { "as_of": "2025-09-30", "measure": "Lots sold in 90272 in Q3 2025, and share bought by investors", "value": "119 sold · 48 to investors (40.3%)", "source": "Redfin", "url": "https://www.redfin.com/news/press-releases/vacant-lots-for-sale-are-piling-up-after-the-l-a-fires-investors-are-buying-40-of-those-that-sell/" }
+  ]
+}
