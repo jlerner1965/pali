@@ -22,13 +22,13 @@ const API = 'https://data.lacity.org/resource/pi9x-tg5x.json';
 const SNAP = join(root, 'data/snapshot.json');
 const FIELDS = ['permit', 'address', 'zip', 'use', 'submitted', 'issued', 'status', 'cofo', 'sqft', 'valuation', 'lat', 'lon', 'statusDate', 'apn', 'zone', 'hillside', 'eo1'];
 
-function sodaUrl(params) {
-  return API + '?' + Object.entries(params)
+function sodaUrl(params, base) {
+  return (base || API) + '?' + Object.entries(params)
     .map(([k, v]) => encodeURIComponent(k).replace('%24', '$') + '=' + encodeURIComponent(v))
     .join('&');
 }
-async function get(params) {
-  const u = sodaUrl(params);
+async function get(params, base) {
+  const u = sodaUrl(params, base);
   const r = await fetch(u);
   if (!r.ok) throw new Error(`HTTP ${r.status} for ${u}`);
   return r.json();
@@ -54,7 +54,17 @@ async function pull() {
       r.valuation == null ? '' : String(r.valuation), r.lat == null ? '' : String(r.lat), r.lon == null ? '' : String(r.lon),
       r.statusDate, r.apn, r.zone, r.hillside ? 1 : 0, r.eo1])
     .sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : 1));
+  // Construction stage per permit, from the city's inspection records. Homes only, not ADUs.
+  let progress = null;
+  try {
+    const batches = C.inspectionQueries(records.filter((r) => r[3] === 'S').map((r) => r[0]));
+    const got = await Promise.all(batches.map((b) => Promise.all([get(b.pass, C.INSPECTIONS), get(b.last, C.INSPECTIONS)])));
+    progress = C.progressFromRows(got.flatMap((g) => g[0]), got.flatMap((g) => g[1]));
+  } catch (err) {
+    console.warn(`Inspection records not pulled (${err.message}); the snapshot has no construction stages.`);
+  }
   return {
+    progress,
     pulled: new Date().toISOString().slice(0, 10),
     source: 'LADBS Building Permits Issued from 2020 to Present (data.lacity.org pi9x-tg5x)',
     fields: FIELDS,
@@ -68,7 +78,7 @@ async function pull() {
 
 function report(snap) {
   const ctx = JSON.parse(readFileSync(join(root, 'data/context.json'), 'utf8'));
-  const built = C.buildHomes(snap.records.map(C.fromSnapshot));
+  const built = C.buildHomes(snap.records.map(C.fromSnapshot), snap.progress || undefined);
   const s = C.stats(built.homes, ctx.destroyed && ctx.destroyed.value);
   console.log(`Snapshot pulled ${snap.pulled}: ${snap.records.length} records`);
   console.log(`Homes with a rebuild permit  ${s.homes} (${s.pctPermitted}% of destroyed)`);
@@ -77,6 +87,11 @@ function report(snap) {
   console.log(`Median wait (all / 90 days)  ${s.medianWait} / ${s.wait90} days`);
   console.log(`Median declared valuation    $${s.medianValuation} ($${s.medianPerSqft}/sq ft)`);
   console.log(`In final inspections         ${s.finalInspections}`);
+  if (s.hasBuild) {
+    console.log(`Build stages                 ${s.pipeline.map((p) => `${p.label} ${p.n}`).join(' · ')}`);
+    console.log(`Stalled / never started      ${s.stalled} / ${s.notStarted}`);
+    console.log(`Days to finish after stage   ${built.pace.remaining.join(' / ')} (samples ${built.pace.samples.join(' / ')})`);
+  }
   console.log(`ADU-only addresses           ${built.aduOnly}`);
   console.log(`Newest permit                ${s.latestPermit}`);
 }

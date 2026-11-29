@@ -4,11 +4,15 @@ A one-page tracker for rebuilding in Pacific Palisades after the January 2025 fi
 
 Built for real estate agents to use day to day:
 
+- **Build stages.** Every home is placed at a construction stage (not started, foundation, framing, rough-in, insulation and drywall, final inspections, finished) from the city's inspection records, with its last inspection date and an estimated finish. Stalled builds and permits never acted on are listed separately.
+
 - **Live.** The page re-checks the city's records every 5 minutes while it is open (and when you return to the tab) and updates itself when the city publishes. "Refresh now" forces a full reload.
 - **What's new.** A feed of permits issued, homes entering final inspections and homes finished, for the latest 7, 30 or 90 days of records.
 - **New since last visit.** Homes that appeared or changed stage since you last selected "Mark as seen" are flagged.
 - **Homes and map.** Search, filter (stage, period, ADU, hillside), sort, and see the result on a map. Select a home for declared valuation, zone, rebuild path, parcel number and links to Google Maps, the LADBS record, the county assessor and Zillow.
-- **Watchlist.** Star any address to follow it. Stored in the browser only.
+- **Watchlist.** Star any address, or watch a whole street. Stored in the browser only; "Share watchlist" makes a link that opens the same list for someone else.
+- **Alerts.** Browser notifications while the page is open, and an RSS feed (`/api/feed`, optionally narrowed to a watchlist) for feed readers, Slack, Outlook or a feed-to-email service.
+- **Printed report.** "Print report" lays out the current list as a client handout with the agent's name, brokerage and logo.
 - **Export.** Download the current list as CSV, copy a link to the current view, or copy a ready-made client update.
 
 Concept project by Lerner Works. Not affiliated with the City of Los Angeles.
@@ -25,6 +29,7 @@ Concept project by Lerner Works. Not affiliated with the City of Los Angeles.
 - One home per address (addresses normalized). Dates come from the address's first permit; stage from its most advanced permit.
 - Finished = certificate of occupancy issued. Wait = application to issue, only for applications filed on or after Jan 7, 2025.
 - ADU-only addresses are counted separately, not as homes.
+- Build stage: LADBS inspections dataset `9w5z-rg2h`, matched by permit number. A home sits at the furthest group in which it has an inspection passed fully, partly or conditionally (groups are in `INSPECTION_CLASS`). Stalled = started, then 120 days with no visit. Never started = 180 days with a permit and no inspection. Estimated finish = date the stage was reached plus the median time finished homes took from that stage; with few finished homes so far, these lean early.
 - Declared valuation is the figure on the permit, not a price or build cost. Like-for-like (EO1) is read from the permit's work description.
 
 ## Files
@@ -38,6 +43,7 @@ data/snapshot.json       saved city records (readable copy)
 data/snapshot.json.gz    the same, as the page loads it
 data/context.json        hand-entered figures with sources
 scripts/refresh-snapshot.mjs   pulls the saved copy (also the deploy build)
+api/feed.js                    RSS feed of activity, a Vercel function
 package.json                   build script only, no dependencies
 vercel.json
 ```

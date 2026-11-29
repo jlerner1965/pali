@@ -41,24 +41,32 @@
     var h = Math.round(m / 60);
     return h < 24 ? h + (h === 1 ? ' hour ago' : ' hours ago') : Math.round(h / 24) + ' days ago';
   }
-
   /* ---------- state ---------- */
+  var INSP_KEY = 'pp-insp-v1', BRAND_KEY = 'pp-brand-v1', NOTIFY_KEY = 'pp-notify-v1';
+  var INSP_HOURS = 3;
   var state = {
-    ctx: null, data: null, homes: [], aduOnly: 0, s: null,
+    ctx: null, data: null, homes: [], byKey: {}, aduOnly: 0, s: null, pace: null,
+    progress: null, progressMeta: null, progressFailed: false,
     checkedAt: 0, checking: false, problem: false,
     seen: load(SEEN_KEY),            // { at, map } — what this browser has already been shown
     diff: { added: [], moved: [] }, fresh: {},
-    watch: {},
+    watch: {},                       // address key or 'street:Name' -> true
+    shared: null,                    // a list someone sent in a link
+    brand: load(BRAND_KEY) || {},
+    notify: load(NOTIFY_KEY) === true,
     limit: 50, open: null,
     feedDays: 30, feedKind: '', feedLimit: 12,
-    f: { q: '', stage: '', since: '', sort: '', watch: false, fresh: false, adu: false, hill: false },
+    f: { q: '', stage: '', since: '', sort: '', watch: false, fresh: false, adu: false, hill: false, shared: false },
     allStreets: false
   };
   (load(WATCH_KEY) || []).forEach(function (k) { state.watch[k] = true; });
+  function inSet(set, h) { return !!(set && (set[h.key] || set['street:' + h.street])); }
+  function watched(h) { return inSet(state.watch, h); }
+  function saveWatch() { store(WATCH_KEY, Object.keys(state.watch)); }
 
   /* ---------- data loading ---------- */
-  function sodaUrl(params) {
-    return API + '?' + Object.keys(params).map(function (k) {
+  function sodaUrl(params, base) {
+    return (base || API) + '?' + Object.keys(params).map(function (k) {
       return encodeURIComponent(k).replace('%24', '$') + '=' + encodeURIComponent(params[k]);
     }).join('&');
   }
@@ -117,7 +125,28 @@
       return new TextDecoder().decode(b);
     }).then(function (text) {
       var s = JSON.parse(text);
-      return { mode: 'saved', at: s.pulled, records: s.records.map(C.fromSnapshot), types: s.types, totals: s.totals };
+      return { mode: 'saved', at: s.pulled, records: s.records.map(C.fromSnapshot), types: s.types, totals: s.totals, progress: s.progress || null };
+    });
+  }
+  /* Construction stages: the city's inspection records for every new-home permit. */
+  function refreshProgress(force) {
+    var d = state.data, m = state.progressMeta;
+    if (!d || d.mode !== 'live') return Promise.resolve();
+    if (!force && state.progress && m && m.sig === d.sig && Date.now() - m.at < INSP_HOURS * 3600e3) return Promise.resolve();
+    var permits = d.records.filter(function (r) { return r.use === 'SFH'; }).map(function (r) { return r.permit; });
+    return Promise.all(C.inspectionQueries(permits).map(function (b) {
+      return Promise.all([getJSON(sodaUrl(b.pass, C.INSPECTIONS), 30000), getJSON(sodaUrl(b.last, C.INSPECTIONS), 30000)]);
+    })).then(function (got) {
+      var pass = [], last = [];
+      got.forEach(function (g) { pass = pass.concat(g[0]); last = last.concat(g[1]); });
+      state.progress = C.progressFromRows(pass, last);
+      state.progressMeta = { sig: d.sig, at: Date.now() };
+      state.progressFailed = false;
+      store(INSP_KEY, { sig: d.sig, at: state.progressMeta.at, map: state.progress });
+      apply(d);
+    }).catch(function () {
+      state.progressFailed = true;
+      drawPipeline();
     });
   }
 
@@ -127,6 +156,7 @@
     state.checking = true;
     renderStatus();
     var had = state.data;
+    var before = had && had.mode === 'live' ? C.seenMap(state.homes) : null;
     loadSignature().then(function (sig) {
       if (!force && had && had.mode === 'live' && had.sig === sig.key) {
         had.refreshed = sig.refreshed;
@@ -136,16 +166,17 @@
     }).then(function (d) {
       state.problem = false;
       state.checkedAt = Date.now();
-      if (!d) { had.checked = state.checkedAt; store(CACHE_KEY, had); return; }
-      d.checked = state.checkedAt;
-      var before = had && had.mode === 'live' ? C.seenMap(state.homes) : null;
-      store(CACHE_KEY, d);
-      apply(d);
+      var cur = d || had;
+      cur.checked = state.checkedAt;
+      store(CACHE_KEY, cur);
+      if (d) apply(d);
+      return refreshProgress(force);
+    }).then(function () {
       if (before) announce(C.changes(before, state.homes), force);
     }).catch(function () {
       state.problem = true;
       if (state.data) return;
-      return loadSnapshot().then(apply).catch(fail);
+      return loadSnapshot().then(function (s) { state.progress = s.progress; apply(s); }).catch(fail);
     }).then(function () {
       state.checking = false;
       renderStatus();
@@ -153,13 +184,26 @@
     });
   }
   function announce(ch, asked) {
-    var fin = ch.moved.filter(function (m) { return m.home.stage === 'Finished'; }).length;
+    var fin = ch.moved.filter(function (m) { return C.stageOf(m.home) === 'Finished'; }).length;
     var parts = [];
     if (ch.added.length) parts.push(plural(ch.added.length, 'new permit', 'new permits'));
     if (fin) parts.push(plural(fin, 'home finished', 'homes finished'));
-    if (ch.moved.length - fin) parts.push(plural(ch.moved.length - fin, 'stage change', 'stage changes'));
-    if (parts.length) toast('Updated just now: ' + parts.join(', ') + '.');
-    else if (asked) toast('Checked just now. No changes since the city last updated its records' + (state.data.refreshed ? ' on ' + fdate(state.data.refreshed) : '') + '.');
+    if (ch.moved.length - fin) parts.push(plural(ch.moved.length - fin, 'home moved a stage', 'homes moved a stage'));
+    if (!parts.length) {
+      if (asked) toast('Checked just now. No changes since the city last updated its records' + (state.data.refreshed ? ' on ' + fdate(state.data.refreshed) : '') + '.');
+      return;
+    }
+    var mine = ch.added.filter(watched).map(function (h) { return h.address + ': permit issued'; })
+      .concat(ch.moved.filter(function (m) { return watched(m.home); }).map(function (m) { return m.home.address + ': ' + C.stageOf(m.home).toLowerCase(); }));
+    var text = 'Updated just now: ' + parts.join(', ') + '.';
+    toast(mine.length ? text + ' On your watchlist: ' + mine.slice(0, 2).join('; ') + (mine.length > 2 ? ' and ' + (mine.length - 2) + ' more' : '') + '.' : text);
+    if (state.notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(mine.length ? 'Watchlist: ' + mine[0] : 'Palisades rebuilds: ' + parts.join(', '), {
+          body: mine.length > 1 ? mine.slice(1, 4).join('\n') : parts.join(', '), tag: 'pp-update'
+        });
+      } catch (e) { /* some browsers only allow this from a service worker */ }
+    }
   }
   var toastTimer = null;
   function toast(text) {
@@ -168,7 +212,7 @@
     t.textContent = text;
     t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 7000);
   }
 
   /* ---------- small renderers ---------- */
@@ -318,10 +362,58 @@
     if (sbtn) sbtn.textContent = state.allStreets ? 'Show top 15' : 'Show all ' + fmt(s.streets.length) + ' streets';
   }
 
+  /* ---------- stages ---------- */
+  function stageCls(h) {
+    if (h.build) { var i = h.build.idx; return i === 6 ? 'fin' : i === 5 ? 'final' : i === 0 ? 'none' : 'perm'; }
+    return h.stage === 'Finished' ? 'fin' : h.stage === 'Permit issued' ? 'perm' : h.stage === 'Final inspections' ? 'final' : 'other';
+  }
+  function stageMatch(h, v) {
+    var b = h.build;
+    if (v === 'active') return !!b && b.idx > 0 && b.idx < 6;
+    if (v === 'stalled') return !!b && b.stalled;
+    if (v === 'notstarted') return !!b && b.notStarted;
+    return C.stageOf(h) === v || (!b && h.stage === v);
+  }
+  function estText(h) {
+    var b = h.build;
+    if (!b || b.idx === 6) return '';
+    if (b.stalled) return 'Stalled, ' + fmt(b.idle) + ' days';
+    if (b.notStarted) return 'Not started, ' + fmt(b.idle) + ' days';
+    if (!b.est) return '';
+    return state.pace && b.est <= state.pace.anchor ? 'Est. any time now' : 'Est. ' + fmonth(b.est.slice(0, 7));
+  }
+  function drawPipeline() {
+    var box = $('#pipeline-bars'), leads = $('#leads'), s = state.s;
+    if (!box || !s) return;
+    if (!s.hasBuild) {
+      box.replaceChildren(el('p', 'note', state.progressFailed ? 'The city’s inspection records didn’t load, so stages aren’t shown. They are retried at the next check.' : 'Loading inspection records…'));
+      if (leads) leads.hidden = true;
+      return;
+    }
+    var max = Math.max.apply(null, s.pipeline.map(function (p) { return p.n; }));
+    var cls = ['none', 'perm', 'perm', 'perm', 'perm', 'final', 'fin'];
+    hbars(box, s.pipeline.map(function (p) {
+      return { name: p.label, parts: [[p.n, cls[p.idx]]], label: fmt(p.n) };
+    }), max, function (r) { showInList({ stage: r.name }); });
+    if (leads) leads.hidden = false;
+    setAll('in-finals', fmt(s.inFinals));
+    setAll('stalled', fmt(s.stalled));
+    setAll('not-started', fmt(s.notStarted));
+    setAll('stalled-days', fmt(C.STALLED_DAYS));
+    setAll('notstarted-days', fmt(C.NOT_STARTED_DAYS));
+    setAll('finals-days', state.pace && state.pace.remaining[5] !== null ? fmt(state.pace.remaining[5]) : '—');
+  }
+
   /* ---------- what's new ---------- */
-  function stageClass(stage) { return stage === 'Finished' ? 'fin' : stage === 'Permit issued' ? 'perm' : stage === 'Final inspections' ? 'final' : 'other'; }
-  var EVENT = { permit: ['Permit issued', 'perm'], final: ['Final inspections', 'final'], finished: ['Finished', 'fin'] };
+  function eventLabel(e) {
+    if (e.type === 'permit') return ['Permit issued', 'other'];
+    if (e.type === 'ground') return ['Broke ground', 'perm'];
+    if (e.type === 'build') return [C.BUILD[e.step], 'perm'];
+    if (e.type === 'final') return ['Final inspections', 'final'];
+    return ['Finished', 'fin'];
+  }
   function latestDate() {
+    if (state.pace && state.pace.anchor) return state.pace.anchor;
     return state.homes.reduce(function (m, h) {
       var d = h.completed > h.issued ? h.completed : h.issued;
       return d > m ? d : m;
@@ -333,32 +425,32 @@
     var end = latestDate();
     var since = C.addDays(end, -(state.feedDays - 1));
     var all = C.activity(state.homes, since);
-    var n = { permit: 0, final: 0, finished: 0 };
+    var n = { permit: 0, ground: 0, build: 0, final: 0, finished: 0 };
     all.forEach(function (e) { n[e.type]++; });
     var rows = state.feedKind ? all.filter(function (e) { return e.type === state.feedKind; }) : all;
     list.replaceChildren();
     rows.slice(0, state.feedLimit).forEach(function (e) {
-      var h = e.home, li = el('li');
+      var h = e.home, li = el('li'), lab = eventLabel(e);
       li.appendChild(el('span', 'when', fday(e.date)));
-      li.appendChild(el('span', 'pill ' + EVENT[e.type][1], EVENT[e.type][0]));
+      li.appendChild(el('span', 'pill ' + lab[1], lab[0]));
       var b = el('button', 'addrbtn', h.address);
       b.type = 'button';
       b.addEventListener('click', function () { showInList({ q: h.address }, h.key); });
       var who = el('span', 'who');
       who.appendChild(b);
       if (state.fresh[h.key]) who.appendChild(el('span', 'tag new', 'New'));
-      if (state.watch[h.key]) who.appendChild(el('span', 'tag', '★ Watching'));
+      if (watched(h)) who.appendChild(el('span', 'tag', '★ Watching'));
       li.appendChild(who);
       var bits = [];
       if (h.sqft) bits.push(fmt(h.sqft) + ' sq ft');
       if (h.valuation) bits.push(money(h.valuation) + ' declared');
       if (e.type === 'permit' && h.days !== null) bits.push(fmt(h.days) + ' days to permit');
-      if (e.type === 'finished' && h.issued) bits.push('permitted ' + fdate(h.issued));
+      if (e.type !== 'permit' && h.issued) bits.push('permitted ' + fdate(h.issued));
       li.appendChild(el('span', 'meta', bits.join(' · ')));
       list.appendChild(li);
     });
     count.textContent = fdate(since) + ' to ' + fdate(end) + ': ' + plural(n.permit, 'permit issued', 'permits issued') + ', ' +
-      fmt(n.final) + ' entered final inspections, ' + fmt(n.finished) + ' finished.' + (rows.length ? '' : ' Nothing of this kind in the period.');
+      fmt(n.ground) + ' broke ground, ' + fmt(n.final) + ' entered final inspections, ' + fmt(n.finished) + ' finished.' + (rows.length ? '' : ' Nothing of this kind in the period.');
     more.hidden = rows.length <= state.feedLimit;
     if (!more.hidden) more.textContent = 'Show ' + fmt(Math.min(25, rows.length - state.feedLimit)) + ' more';
     $$('[data-range]').forEach(function (c) { c.setAttribute('aria-pressed', String(+c.getAttribute('data-range') === state.feedDays)); });
@@ -370,12 +462,61 @@
     var total = d.added.length + d.moved.length;
     box.hidden = !total;
     if (!total) return;
-    var fin = d.moved.filter(function (m) { return m.home.stage === 'Finished'; }).length;
+    var fin = d.moved.filter(function (m) { return C.stageOf(m.home) === 'Finished'; }).length;
     var parts = [];
     if (d.added.length) parts.push(plural(d.added.length, 'new permit', 'new permits'));
     if (fin) parts.push(plural(fin, 'home finished', 'homes finished'));
-    if (d.moved.length - fin) parts.push(plural(d.moved.length - fin, 'other stage change', 'other stage changes'));
+    if (d.moved.length - fin) parts.push(plural(d.moved.length - fin, 'home moved a stage', 'homes moved a stage'));
     $('#since-text').textContent = 'Since you marked the list as seen on ' + fdate(String(state.seen.at).slice(0, 10)) + ': ' + parts.join(', ') + '.';
+  }
+  /* The streets and addresses this browser is watching, as one row of chips. */
+  function drawFarm() {
+    var box = $('#farm');
+    if (!box) return;
+    var keys = Object.keys(state.watch);
+    var streets = keys.filter(function (k) { return k.indexOf('street:') === 0; }).map(function (k) { return k.slice(7); }).sort();
+    var addrs = keys.filter(function (k) { return k.indexOf('street:') !== 0 && state.byKey[k]; });
+    box.hidden = !streets.length && !addrs.length;
+    box.replaceChildren();
+    if (box.hidden) return;
+    box.appendChild(el('span', 'farm-lab', 'Watching'));
+    streets.forEach(function (st) {
+      var homes = state.homes.filter(function (h) { return h.street === st; });
+      var fresh = homes.filter(function (h) { return state.fresh[h.key]; }).length;
+      var chip = el('span', 'farmchip');
+      var b = el('button', 'farm-go', st + ' · ' + plural(homes.length, 'home', 'homes') + (fresh ? ' · ' + fresh + ' new' : ''));
+      b.type = 'button';
+      b.addEventListener('click', function () { showInList({ q: st }); });
+      var x = el('button', 'farm-x', '×');
+      x.type = 'button';
+      x.setAttribute('aria-label', 'Stop watching ' + st);
+      x.addEventListener('click', function () { delete state.watch['street:' + st]; saveWatch(); redrawWatch(); });
+      chip.appendChild(b); chip.appendChild(x);
+      box.appendChild(chip);
+    });
+    if (addrs.length) {
+      var chip = el('span', 'farmchip');
+      var fresh = addrs.filter(function (k) { return state.fresh[k]; }).length;
+      var b = el('button', 'farm-go', plural(addrs.length, 'address', 'addresses') + (fresh ? ' · ' + fresh + ' new' : ''));
+      b.type = 'button';
+      b.addEventListener('click', function () { showInList({ watch: true }); });
+      chip.appendChild(b);
+      box.appendChild(chip);
+    }
+  }
+  function redrawWatch() { drawFarm(); drawFeed(); drawHomes(); drawAlerts(); }
+  function watchKeys() { return Object.keys(state.watch).filter(function (k) { return k.indexOf('street:') === 0 || state.byKey[k]; }); }
+  function packKeys(keys) { return keys.map(function (k) { return k.replace(/~/g, ' '); }).join('~'); }
+  function drawAlerts() {
+    var url = $('#feed-url'), scope = $('#feed-scope'), nb = $('#notify'), nn = $('#notify-note');
+    if (!url) return;
+    var keys = watchKeys();
+    url.value = location.origin + '/api/feed' + (keys.length ? '?w=' + encodeURIComponent(packKeys(keys.slice(0, 80))) : '');
+    scope.textContent = keys.length ? ' for the ' + plural(keys.length, 'street or address', 'streets and addresses') + ' on your watchlist' : ' for all of Pacific Palisades (add to your watchlist to narrow it)';
+    var can = typeof Notification !== 'undefined';
+    nb.disabled = !can || Notification.permission === 'denied';
+    nb.textContent = state.notify && can && Notification.permission === 'granted' ? 'Turn off notifications' : 'Turn on notifications';
+    nn.textContent = !can ? 'This browser doesn’t support notifications.' : Notification.permission === 'denied' ? 'Notifications are blocked for this site in your browser settings.' : state.notify && Notification.permission === 'granted' ? 'On. Keep this page open in a tab.' : '';
   }
   function clientUpdate() {
     var s = state.s, d = state.data, dest = state.ctx && state.ctx.destroyed ? state.ctx.destroyed.value : null;
@@ -383,14 +524,17 @@
       'Pacific Palisades rebuild update, ' + fdate(new Date().toISOString().slice(0, 10)),
       '',
       '• ' + fmt(s.homes) + ' homes have a City of LA permit to rebuild' + (dest ? ', about ' + Math.round(s.pctPermitted) + '% of the roughly ' + fmt(dest) + ' destroyed' : '') + '.',
-      '• ' + fmt(s.finished) + ' are finished (certificate of occupancy), ' + fmt(s.finished30) + ' of them in the latest 30 days of records.',
+      '• ' + fmt(s.finished) + ' are finished (certificate of occupancy), ' + fmt(s.finished30) + ' of them in the latest 30 days of records.'
+    ];
+    if (s.hasBuild) lines.push('• ' + fmt(s.started) + ' are under construction, ' + fmt(s.inFinals) + ' of them in final inspections. ' + fmt(s.pipeline[0].n) + ' have a permit but no inspection yet.');
+    lines = lines.concat([
       '• ' + fmt(s.recent30) + ' new-home permits were issued in the latest 30 days, against ' + fmt(s.prior30) + ' in the 30 days before.',
       '• Permits issued in the last 90 days took a median of ' + fmt(s.wait90) + ' days from application.',
       '• The typical new home is ' + fmt(s.medianSqft) + ' sq ft.',
       '',
-      'Source: City of LA Building and Safety permit records' + (s.latestPermit ? ', newest permit ' + fdate(s.latestPermit) : '') + (d.mode === 'live' ? '' : ' (saved copy)') + '. Counts one home per address in ZIP 90272.',
+      'Source: City of LA Building and Safety permit and inspection records' + (s.latestPermit ? ', newest permit ' + fdate(s.latestPermit) : '') + (d.mode === 'live' ? '' : ' (saved copy)') + '. Counts one home per address in ZIP 90272.',
       location.origin + location.pathname
-    ];
+    ]);
     return lines.join('\n');
   }
   function copyText(text, btn, done) {
@@ -413,16 +557,28 @@
     sqft: function (a, b) { return (b.sqft || 0) - (a.sqft || 0); },
     valuation: function (a, b) { return (b.valuation || 0) - (a.valuation || 0); },
     wait: function (a, b) { return (b.days === null ? -1 : b.days) - (a.days === null ? -1 : a.days); },
+    closest: function (a, b) {
+      var ra = a.build && a.build.idx < 6 ? a.build.idx : -1, rb = b.build && b.build.idx < 6 ? b.build.idx : -1;
+      if (ra !== rb) return rb - ra;
+      var ea = a.build && a.build.est || '9', eb = b.build && b.build.est || '9';
+      return ea.localeCompare(eb) || a.issued.localeCompare(b.issued);
+    },
+    idle: function (a, b) {
+      var ia = a.build && a.build.idx < 6 ? a.build.idle : -1, ib = b.build && b.build.idx < 6 ? b.build.idle : -1;
+      return ib - ia;
+    },
     address: function (a, b) { return a.street.localeCompare(b.street) || a.address.localeCompare(b.address, 'en', { numeric: true }); }
   };
+  var NO_FILTER = { q: '', stage: '', since: '', watch: false, fresh: false, adu: false, hill: false, shared: false };
   function matches() {
     var f = state.f;
     var terms = f.q.toUpperCase().trim().split(/\s+/).filter(Boolean);
     var from = f.since ? C.addDays(state.s.latestPermit, -(+f.since - 1)) : '';
     var rows = state.homes.filter(function (h) {
-      if (f.stage && h.stage !== f.stage) return false;
+      if (f.stage && !stageMatch(h, f.stage)) return false;
       if (from && h.issued < from) return false;
-      if (f.watch && !state.watch[h.key]) return false;
+      if (f.watch && !watched(h)) return false;
+      if (f.shared && !inSet(state.shared, h)) return false;
       if (f.fresh && !state.fresh[h.key]) return false;
       if (f.adu && !h.adu) return false;
       if (f.hill && !h.hillside) return false;
@@ -434,7 +590,19 @@
   }
   function anyFilter() {
     var f = state.f;
-    return !!(f.q.trim() || f.stage || f.since || f.watch || f.fresh || f.adu || f.hill);
+    return !!(f.q.trim() || f.stage || f.since || f.watch || f.fresh || f.adu || f.hill || f.shared);
+  }
+  function describeFilters() {
+    var f = state.f, parts = [];
+    if (f.q.trim()) parts.push('“' + f.q.trim() + '”');
+    if (f.stage) parts.push($('#stage').selectedOptions[0].textContent.toLowerCase());
+    if (f.since) parts.push('permit issued in the ' + $('#since-sel').selectedOptions[0].textContent.toLowerCase());
+    if (f.watch) parts.push('watchlist');
+    if (f.shared) parts.push('shared list');
+    if (f.fresh) parts.push('new since last visit');
+    if (f.adu) parts.push('with an ADU');
+    if (f.hill) parts.push('hillside');
+    return parts.join(', ');
   }
   function syncUrl() {
     var f = state.f, p = new URLSearchParams();
@@ -444,6 +612,7 @@
     if (f.sort) p.set('sort', f.sort);
     if (f.adu) p.set('adu', '1');
     if (f.hill) p.set('hillside', '1');
+    if (f.shared && state.shared) p.set('w', packKeys(Object.keys(state.shared)));
     var qs = p.toString();
     try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash); } catch (e) { /* ignore */ }
   }
@@ -457,7 +626,7 @@
     $('#f-clear').hidden = !anyFilter();
   }
   function showInList(patch, openKey) {
-    state.f = Object.assign({ q: '', stage: '', since: '', sort: state.f.sort, watch: false, fresh: false, adu: false, hill: false }, patch);
+    state.f = Object.assign({}, NO_FILTER, { sort: patch.stage === 'Final inspections' ? 'closest' : patch.stage === 'stalled' || patch.stage === 'notstarted' ? 'idle' : state.f.sort }, patch);
     state.limit = 50;
     state.open = openKey || null;
     syncControls(); drawHomes(); syncUrl();
@@ -475,8 +644,14 @@
   }
   function facts(h) {
     var path = h.eo1 === 'Y' ? 'Like-for-like (EO1)' : h.eo1 === 'N' ? 'Not eligible for EO1' : 'Not stated on the permit';
-    return [
-      ['Applied', h.applied ? fdate(h.applied) : 'Before the fire'],
+    var b = h.build, out = [];
+    if (b && b.idx < 6) {
+      out.push(['Estimated finish', estText(h).replace(/^Est\. /, '').replace(/^a/, 'A') || 'No estimate']);
+      out.push(['Last inspection visit', b.last ? fdate(b.last) + ' (' + fmt(b.idle) + ' days before the newest records)' : 'None yet']);
+    }
+    if (b) out.push(['Inspection visits', fmt(b.visits)]);
+    return out.concat([
+      ['Applied', h.applied ? fdate(h.applied) + (h.days !== null ? ' (' + fmt(h.days) + ' days to permit)' : '') : 'Before the fire'],
       ['Declared valuation', h.valuation ? money(h.valuation) + (h.perSqft ? ' (' + money(h.perSqft) + ' per sq ft)' : '') : '—'],
       ['Rebuild path', path],
       ['Zone', h.zone || '—'],
@@ -484,10 +659,23 @@
       ['ADU permit too', h.adu ? 'Yes' : 'No'],
       ['Parcel (APN)', h.apn || '—'],
       ['New-home permits here', fmt(h.permits)]
-    ];
+    ]);
+  }
+  function timeline(h) {
+    var b = h.build, ol = el('ol', 'timeline');
+    var steps = [['Permit', h.issued]].concat(b.dates.map(function (d, i) { return [C.BUILD[i + 1], d]; })).concat([['Finished', b.idx === 6 ? h.completed : '']]);
+    steps.forEach(function (s, i) {
+      var passed = i <= b.idx;
+      var li = el('li', (s[1] ? 'done' : passed ? 'skipped' : '') + (i === b.idx && b.idx < 6 ? ' now' : ''));
+      li.appendChild(el('span', 'tl-name', s[0]));
+      li.appendChild(el('span', 'tl-date', s[1] ? fdate(s[1]) : passed ? 'no record' : '—'));
+      ol.appendChild(li);
+    });
+    return ol;
   }
   function detail(h) {
     var box = el('div', 'detail');
+    if (h.build) box.appendChild(timeline(h));
     var dl = el('dl', 'facts');
     facts(h).forEach(function (f) {
       var d = el('div');
@@ -511,15 +699,14 @@
   }
   function toggleWatch(h) {
     if (state.watch[h.key]) delete state.watch[h.key]; else state.watch[h.key] = true;
-    store(WATCH_KEY, Object.keys(state.watch));
-    drawHomes(); drawFeed();
+    saveWatch(); redrawWatch();
   }
   var COLS = [
     ['Address', null, 'addr'],
     ['Stage', null, ''],
     ['Permit issued', function (h) { return fdate(h.issued); }, 'nw'],
-    ['Days to permit', function (h) { return h.days === null ? '' : fmt(h.days); }, 'r'],
-    ['Finished', function (h) { return fdate(h.completed); }, 'nw'],
+    ['Last inspection', function (h) { return h.build && h.build.last ? fdate(h.build.last) : ''; }, 'nw'],
+    ['Finished or estimate', function (h) { return h.completed && h.stage === 'Finished' ? fdate(h.completed) : estText(h); }, 'nw'],
     ['Sq ft', function (h) { return h.sqft === null ? '' : fmt(h.sqft); }, 'r'],
     ['Declared valuation', function (h) { return money(h.valuation); }, 'r'],
     ['Permit no.', function (h) { return h.permit; }, 'nw mono']
@@ -536,12 +723,16 @@
       COLS.forEach(function (c, i) {
         var td = el('td', c[2]);
         td.setAttribute('data-l', c[0]);
-        if (c[1]) td.textContent = c[1](h);
-        else if (i === 0) {
-          var star = el('button', 'star', state.watch[h.key] ? '★' : '☆');
+        if (c[1]) {
+          td.textContent = c[1](h);
+          if (i === 4 && h.build && (h.build.stalled || h.build.notStarted)) td.className += ' warn';
+        } else if (i === 0) {
+          var on = !!state.watch[h.key];
+          var star = el('button', 'star', on || watched(h) ? '★' : '☆');
           star.type = 'button';
-          star.setAttribute('aria-pressed', String(!!state.watch[h.key]));
-          star.setAttribute('aria-label', (state.watch[h.key] ? 'Stop watching ' : 'Watch ') + h.address);
+          star.setAttribute('aria-pressed', String(on));
+          star.setAttribute('aria-label', (on ? 'Stop watching ' : 'Watch ') + h.address);
+          if (!on && watched(h)) star.title = 'On a street you are watching';
           star.addEventListener('click', function () { toggleWatch(h); });
           var b = el('button', 'addrbtn', h.address);
           b.type = 'button';
@@ -551,7 +742,7 @@
           td.appendChild(b);
           if (state.fresh[h.key]) td.appendChild(el('span', 'tag new', 'New'));
           if (h.adu) td.appendChild(el('span', 'tag', 'ADU'));
-        } else td.appendChild(el('span', 'pill ' + stageClass(h.stage), h.stage));
+        } else td.appendChild(el('span', 'pill ' + stageCls(h), C.stageOf(h)));
         tr.appendChild(td);
       });
       frag.appendChild(tr);
@@ -577,16 +768,31 @@
       }
       count.textContent = text;
     } else {
-      count.textContent = state.f.q.trim() && !state.f.watch && !state.f.fresh
-        ? 'No new-home permit found for “' + state.f.q.trim() + '”. See the note below the table.'
-        : state.f.watch && !Object.keys(state.watch).length ? 'Your watchlist is empty. Select the ☆ beside any address to watch it.'
+      count.textContent = state.f.watch && !watchKeys().length ? 'Your watchlist is empty. Select the ☆ beside any address, or search a street and select Watch.'
+        : state.f.stage && !state.s.hasBuild && C.BUILD.indexOf(state.f.stage) > 0 ? 'Build stages are still loading from the city’s inspection records.'
+        : state.f.q.trim() && !state.f.watch && !state.f.fresh && !state.f.stage ? 'No new-home permit found for “' + state.f.q.trim() + '”. See the note below the table.'
         : 'No homes match these filters.';
     }
     more.hidden = shown >= rows.length;
-    $('#watch-n').textContent = fmt(Object.keys(state.watch).filter(function (k) { return state.byKey[k]; }).length);
+    $('#watch-n').textContent = fmt(state.homes.filter(watched).length);
     $('#new-n').textContent = fmt(Object.keys(state.fresh).length);
     $('#f-clear').hidden = !anyFilter();
     $('#export').disabled = !rows.length;
+    $('#print-report').disabled = !rows.length;
+    $('#share-watch').hidden = !watchKeys().length;
+
+    var ws = $('#watch-street');
+    var street = rows.length && state.f.q.trim() && rows.every(function (h) { return h.street === rows[0].street; }) ? rows[0].street : '';
+    ws.hidden = !street;
+    if (street) {
+      var w = !!state.watch['street:' + street];
+      ws.textContent = (w ? '★ Watching ' : '☆ Watch ') + street;
+      ws.setAttribute('aria-pressed', String(w));
+      ws.setAttribute('data-street', street);
+    }
+    var sh = $('#shared');
+    sh.hidden = !state.f.shared;
+    if (state.f.shared) $('#shared-text').textContent = 'Someone shared this list with you: ' + plural(rows.length, 'home', 'homes') + '.';
     drawMap(rows);
   }
   function csvCell(v) {
@@ -596,11 +802,13 @@
   }
   function exportCsv() {
     var rows = matches();
-    var head = ['Address', 'City', 'ZIP', 'Street', 'Stage', 'Applied', 'Permit issued', 'Days to permit', 'Finished', 'Sq ft', 'Declared valuation', 'Rebuild path', 'Zone', 'Hillside', 'ADU permit', 'APN', 'Permit no.', 'Latitude', 'Longitude', 'Watching'];
+    var head = ['Address', 'City', 'ZIP', 'Street', 'Build stage', 'Stage reached', 'Last inspection', 'Days since last inspection', 'Estimated finish', 'Flag', 'Applied', 'Permit issued', 'Days to permit', 'Finished', 'Sq ft', 'Declared valuation', 'Rebuild path', 'Zone', 'Hillside', 'ADU permit', 'APN', 'Permit no.', 'Latitude', 'Longitude', 'Watching'];
     var lines = [head.join(',')].concat(rows.map(function (h) {
-      return [h.address, 'Pacific Palisades', C.ZIP, h.street, h.stage, h.applied, h.issued, h.days, h.completed, h.sqft, h.valuation,
+      var b = h.build || {};
+      return [h.address, 'Pacific Palisades', C.ZIP, h.street, C.stageOf(h), b.since || '', b.last || '', b.idle === null || b.idle === undefined ? '' : b.idle, b.est || '',
+        b.stalled ? 'Stalled' : b.notStarted ? 'Never started' : '', h.applied, h.issued, h.days, h.completed, h.sqft, h.valuation,
         h.eo1 === 'Y' ? 'Like-for-like (EO1)' : h.eo1 === 'N' ? 'Not EO1' : '', h.zone, h.hillside ? 'Yes' : 'No', h.adu ? 'Yes' : 'No',
-        h.apn, h.permit, h.lat, h.lon, state.watch[h.key] ? 'Yes' : ''].map(csvCell).join(',');
+        h.apn, h.permit, h.lat, h.lon, watched(h) ? 'Yes' : ''].map(csvCell).join(',');
     }));
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var a = el('a');
@@ -609,6 +817,90 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
     toast('Downloaded ' + plural(rows.length, 'home', 'homes') + '.');
+  }
+
+  /* ---------- printed report ---------- */
+  var REPORT_MAX = 400;
+  function buildReport(rows) {
+    var box = $('#report'), br = state.brand, s = state.s;
+    box.replaceChildren();
+    var head = el('header', 'rp-head');
+    if (br.logo && /^data:image\/(png|jpeg|webp);base64,/.test(br.logo)) { var img = el('img'); img.src = br.logo; img.alt = ''; head.appendChild(img); }
+    var who = el('div', 'rp-who');
+    if (br.name) who.appendChild(el('strong', null, br.name));
+    [br.firm, br.contact, br.lic ? 'License ' + br.lic : ''].filter(Boolean).forEach(function (t) { who.appendChild(el('span', null, t)); });
+    head.appendChild(who);
+    box.appendChild(head);
+    var what = describeFilters();
+    box.appendChild(el('h1', null, 'Pacific Palisades rebuild report'));
+    box.appendChild(el('p', 'rp-sub', (what ? 'Homes: ' + what + '. ' : 'All homes with a rebuild permit. ') + 'Prepared ' + fdate(new Date().toISOString().slice(0, 10)) + ' from City of LA records' + (state.data.refreshed ? ' last updated ' + fdate(state.data.refreshed) : '') + '.'));
+
+    var cells = [[fmt(rows.length), rows.length === 1 ? 'home in this report' : 'homes in this report']];
+    if (s.hasBuild) {
+      cells.push([fmt(rows.filter(function (h) { return h.build.idx > 0 && h.build.idx < 6; }).length), 'under construction']);
+      cells.push([fmt(rows.filter(function (h) { return h.build.idx === 5; }).length), 'in final inspections']);
+    }
+    cells.push([fmt(rows.filter(function (h) { return h.stage === 'Finished'; }).length), 'finished']);
+    var sq = C.median(rows.map(function (h) { return h.sqft; }));
+    if (sq !== null) cells.push([fmt(Math.round(sq)), 'median sq ft']);
+    var grid = el('div', 'rp-cells');
+    cells.forEach(function (c) { var d = el('div'); d.appendChild(el('b', null, c[0])); d.appendChild(el('span', null, c[1])); grid.appendChild(d); });
+    box.appendChild(grid);
+    if (!what) box.appendChild(el('p', 'rp-sub', 'Across Pacific Palisades: ' + fmt(s.homes) + ' homes permitted' + (s.pctPermitted !== null ? ' (' + s.pctPermitted + '% of those destroyed)' : '') + ', ' + fmt(s.recent30) + ' permits in the latest 30 days, median ' + fmt(s.wait90) + ' days from application to permit recently.'));
+
+    var table = el('table'), thead = el('thead'), htr = el('tr'), tb = el('tbody');
+    ['Address', 'Stage', 'Permit issued', 'Last inspection', 'Finished or estimate', 'Sq ft'].forEach(function (t) { htr.appendChild(el('th', null, t)); });
+    thead.appendChild(htr); table.appendChild(thead);
+    rows.slice(0, REPORT_MAX).forEach(function (h) {
+      var tr = el('tr');
+      [h.address, C.stageOf(h), fdate(h.issued), h.build && h.build.last ? fdate(h.build.last) : '', h.completed && h.stage === 'Finished' ? fdate(h.completed) : estText(h), h.sqft === null ? '' : fmt(h.sqft)]
+        .forEach(function (t) { tr.appendChild(el('td', null, t)); });
+      tb.appendChild(tr);
+    });
+    table.appendChild(tb);
+    box.appendChild(table);
+    if (rows.length > REPORT_MAX) box.appendChild(el('p', 'rp-sub', 'First ' + fmt(REPORT_MAX) + ' of ' + fmt(rows.length) + ' homes shown. Download the CSV for the full list.'));
+    box.appendChild(el('p', 'rp-foot', 'Stage is the furthest group of city inspections the home has passed, fully or in part. Estimates use how long finished homes took after the same stage and lean early. One home per address, ZIP 90272, City of LA only. Source: Los Angeles Department of Building and Safety open data, via ' + location.origin + location.pathname + ', an independent project not affiliated with the City of Los Angeles.'));
+  }
+  function printReport() {
+    var rows = matches();
+    if (!rows.length) return;
+    buildReport(rows);
+    document.body.classList.add('printing');
+    var done = function () { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+  }
+  function wireBrand() {
+    var fields = { name: '#b-name', firm: '#b-firm', contact: '#b-contact', lic: '#b-lic' };
+    Object.keys(fields).forEach(function (k) {
+      var input = $(fields[k]);
+      input.value = state.brand[k] || '';
+      input.addEventListener('input', function () { state.brand[k] = input.value.trim().slice(0, 120); store(BRAND_KEY, state.brand); });
+    });
+    $('#b-logo').addEventListener('change', function () {
+      var file = this.files && this.files[0];
+      if (!file) return;
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var k = Math.min(1, 480 / Math.max(img.width, img.height));
+        var cv = el('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        state.brand.logo = cv.toDataURL('image/png');
+        store(BRAND_KEY, state.brand);
+        URL.revokeObjectURL(url);
+        toast('Logo saved for your reports.');
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); toast('That image couldn’t be read.'); };
+      img.src = url;
+    });
+    $('#b-clear').addEventListener('click', function () {
+      state.brand = {};
+      store(BRAND_KEY, state.brand);
+      Object.keys(fields).forEach(function (k) { $(fields[k]).value = ''; });
+      $('#b-logo').value = '';
+    });
   }
 
   /* ---------- map ---------- */
@@ -649,23 +941,24 @@
     if (map.state === 'idle') { loadLeaflet(); return; }
     if (map.state !== 'ready') return;
     var L = map.L, pts = rows.filter(function (h) { return h.lat !== null && h.lon !== null; });
-    var sig = pts.length + '|' + pts.slice(0, 40).map(function (h) { return h.key + h.stage; }).join('|') + '|' + (pts.length ? pts[pts.length - 1].key : '') + '|' + (state.open || '');
+    var sig = pts.length + '|' + pts.slice(0, 40).map(function (h) { return h.key + C.stageOf(h); }).join('|') + '|' + (pts.length ? pts[pts.length - 1].key : '') + '|' + (state.open || '');
     if (sig === map.sig) return;
     var refit = sig.replace(/\|[^|]*$/, '') !== map.sig.replace(/\|[^|]*$/, '');
     map.sig = sig;
     map.layer.clearLayers();
-    var colors = { perm: cssVar('--perm'), fin: cssVar('--fin'), final: cssVar('--wait'), other: cssVar('--muted') };
-    var order = { perm: 0, other: 1, final: 2, fin: 3 };
-    pts.slice().sort(function (a, b) { return order[stageClass(a.stage)] - order[stageClass(b.stage)]; }).forEach(function (h) {
-      var cls = stageClass(h.stage), sel = state.open === h.key;
+    var colors = { none: cssVar('--empty'), perm: cssVar('--perm'), fin: cssVar('--fin'), final: cssVar('--wait'), other: cssVar('--muted') };
+    var order = { none: 0, other: 1, perm: 2, final: 3, fin: 4 };
+    pts.slice().sort(function (a, b) { return order[stageCls(a)] - order[stageCls(b)]; }).forEach(function (h) {
+      var cls = stageCls(h), sel = state.open === h.key;
       var mk = L.circleMarker([h.lat, h.lon], {
-        radius: sel ? 9 : pts.length > 400 ? 4 : 6, color: sel ? cssVar('--ink') : '#ffffff', weight: sel ? 2.5 : 1,
+        radius: sel ? 9 : pts.length > 400 ? 4 : 6, color: sel ? cssVar('--ink') : cls === 'none' ? '#7b8a99' : '#ffffff', weight: sel ? 2.5 : 1,
         fillColor: colors[cls], fillOpacity: 0.9
       });
       mk.bindPopup(function () {
         var box = el('div', 'pop');
         box.appendChild(el('strong', null, h.address));
-        box.appendChild(el('div', null, h.stage + (h.completed ? ' ' + fdate(h.completed) : '') + ' · permit ' + fdate(h.issued)));
+        box.appendChild(el('div', null, C.stageOf(h) + (h.completed && h.stage === 'Finished' ? ' ' + fdate(h.completed) : '') + ' · permit ' + fdate(h.issued)));
+        if (estText(h)) box.appendChild(el('div', null, estText(h)));
         var bits = [];
         if (h.sqft) bits.push(fmt(h.sqft) + ' sq ft');
         if (h.valuation) bits.push(money(h.valuation) + ' declared');
@@ -723,9 +1016,17 @@
 
   /* ---------- render everything from state ---------- */
   function computeDiff() {
+    var hasBuild = state.homes.length && !!state.homes[0].build;
     if (!state.seen || !state.seen.map) {
       state.seen = { at: new Date().toISOString(), map: C.seenMap(state.homes) };
       store(SEEN_KEY, state.seen);
+    } else if (hasBuild) {
+      // A marker saved before build stages existed holds permit stages; bring it up to date once.
+      var map = state.seen.map, changed = false;
+      state.homes.forEach(function (h) {
+        if (Object.prototype.hasOwnProperty.call(map, h.key) && C.BUILD.indexOf(map[h.key]) === -1) { map[h.key] = C.stageOf(h); changed = true; }
+      });
+      if (changed) store(SEEN_KEY, state.seen);
     }
     state.diff = C.changes(state.seen.map, state.homes);
     state.fresh = {};
@@ -735,9 +1036,9 @@
   function apply(d) {
     var ctx = state.ctx;
     var destroyed = ctx && ctx.destroyed ? ctx.destroyed.value : null;
-    var built = C.buildHomes(d.records);
+    var built = C.buildHomes(d.records, state.progress || undefined);
     var s = C.stats(built.homes, destroyed);
-    state.data = d; state.homes = built.homes; state.aduOnly = built.aduOnly; state.s = s;
+    state.data = d; state.homes = built.homes; state.aduOnly = built.aduOnly; state.s = s; state.pace = built.pace;
     state.byKey = {};
     built.homes.forEach(function (h) { state.byKey[h.key] = h; });
     if (d.mode === 'live') computeDiff();
@@ -769,9 +1070,12 @@
 
     renderStatus();
     renderProgress(s, destroyed);
+    drawPipeline();
     drawSince();
+    drawFarm();
     drawFeed();
     drawHomes();
+    drawAlerts();
     drawCharts();
     drawStreets();
 
@@ -797,12 +1101,14 @@
     f.sort = SORTS[params.get('sort')] ? params.get('sort') : '';
     f.adu = params.get('adu') === '1';
     f.hill = params.get('hillside') === '1';
+    var w = (params.get('w') || '').split('~').map(function (k) { return k.trim().slice(0, 80); }).filter(Boolean).slice(0, 80);
+    if (w.length) { state.shared = {}; w.forEach(function (k) { state.shared[k] = true; }); f.shared = true; }
     syncControls();
     f.stage = $('#stage').value; f.since = $('#since-sel').value;
 
     var changed = function () { state.limit = 50; state.open = null; drawHomes(); syncUrl(); };
     var timer = null;
-    $('#q').addEventListener('input', function () { f = state.f; f.q = this.value; clearTimeout(timer); timer = setTimeout(changed, 120); });
+    $('#q').addEventListener('input', function () { state.f.q = this.value; clearTimeout(timer); timer = setTimeout(changed, 120); });
     $('#stage').addEventListener('change', function () { state.f.stage = this.value; changed(); });
     $('#since-sel').addEventListener('change', function () { state.f.since = this.value; changed(); });
     $('#sort').addEventListener('change', function () { state.f.sort = this.value; changed(); });
@@ -814,12 +1120,31 @@
       });
     });
     $('#f-clear').addEventListener('click', function () {
-      state.f = { q: '', stage: '', since: '', sort: state.f.sort, watch: false, fresh: false, adu: false, hill: false };
+      state.f = Object.assign({}, NO_FILTER, { sort: state.f.sort });
       syncControls(); changed();
     });
     $('#more').addEventListener('click', function () { state.limit += 100; drawHomes(); });
     $('#export').addEventListener('click', exportCsv);
+    $('#print-report').addEventListener('click', printReport);
     $('#copy-link').addEventListener('click', function () { syncUrl(); copyText(location.href, this, 'Link copied'); });
+    $('#share-watch').addEventListener('click', function () {
+      var keys = watchKeys();
+      if (keys.length > 80) { toast('A shared link holds up to 80 entries. Watch whole streets to fit more.'); return; }
+      copyText(location.origin + location.pathname + '?w=' + encodeURIComponent(packKeys(keys)), this, 'Link copied');
+    });
+    $('#watch-street').addEventListener('click', function () {
+      var k = 'street:' + this.getAttribute('data-street');
+      if (state.watch[k]) delete state.watch[k]; else state.watch[k] = true;
+      saveWatch(); redrawWatch();
+    });
+    $('#shared-add').addEventListener('click', function () {
+      Object.keys(state.shared || {}).forEach(function (k) { if (k.indexOf('street:') === 0 || state.byKey[k]) state.watch[k] = true; });
+      saveWatch();
+      state.f.shared = false; state.f.watch = true;
+      syncControls(); redrawWatch(); syncUrl();
+      toast('Added to your watchlist.');
+    });
+    $('#shared-close').addEventListener('click', function () { state.f.shared = false; syncControls(); changed(); });
     $('#map-toggle').addEventListener('click', function () {
       var wrap = $('#map-wrap');
       wrap.hidden = !wrap.hidden;
@@ -834,6 +1159,9 @@
     $$('[data-kind]').forEach(function (c) {
       c.addEventListener('click', function () { state.feedKind = c.getAttribute('data-kind'); state.feedLimit = 12; drawFeed(); });
     });
+    $$('[data-lead]').forEach(function (c) {
+      c.addEventListener('click', function () { showInList({ stage: c.getAttribute('data-lead') }); });
+    });
     $('#feed-more').addEventListener('click', function () { state.feedLimit += 25; drawFeed(); });
     $('#since-show').addEventListener('click', function () { showInList({ fresh: true }); });
     $('#since-seen').addEventListener('click', function () {
@@ -841,12 +1169,26 @@
       store(SEEN_KEY, state.seen);
       computeDiff();
       if (state.f.fresh) { state.f.fresh = false; syncControls(); }
-      drawSince(); drawFeed(); drawHomes();
+      drawSince(); drawFarm(); drawFeed(); drawHomes();
       toast('Marked as seen. New activity from here on will be flagged.');
     });
     $('#copy-update').addEventListener('click', function () { if (state.s) copyText(clientUpdate(), this, 'Copied'); });
     $('#streets-all').addEventListener('click', function () { state.allStreets = !state.allStreets; drawStreets(); });
     $('#refresh').addEventListener('click', function () { check(true); });
+    $('#feed-copy').addEventListener('click', function () { copyText($('#feed-url').value, this, 'Copied'); });
+    $('#feed-url').addEventListener('focus', function () { this.select(); });
+    $('#notify').addEventListener('click', function () {
+      if (typeof Notification === 'undefined') return;
+      if (state.notify && Notification.permission === 'granted') { state.notify = false; store(NOTIFY_KEY, false); drawAlerts(); return; }
+      Notification.requestPermission().then(function (p) {
+        state.notify = p === 'granted';
+        store(NOTIFY_KEY, state.notify);
+        drawAlerts();
+        if (state.notify) toast('Notifications are on for this browser.');
+      });
+    });
+    wireBrand();
+    drawAlerts();
 
     if (typeof ResizeObserver !== 'undefined') {
       var last = 0;
@@ -856,7 +1198,7 @@
       }).observe($('#pace') || document.body);
     }
 
-    setInterval(function () { if (!document.hidden) check(false); }, CHECK_MINUTES * 60000);
+    setInterval(function () { if (!document.hidden || state.notify) check(false); }, CHECK_MINUTES * 60000);
     setInterval(renderStatus, 30000);
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && Date.now() - state.checkedAt > 60000) check(false);
@@ -868,7 +1210,8 @@
     wire();
     getJSON('data/context.json', 15000).catch(function () { return null; }).then(function (ctx) {
       state.ctx = ctx;
-      var cached = readCache();
+      var cached = readCache(), insp = load(INSP_KEY);
+      if (insp && insp.map) { state.progress = insp.map; state.progressMeta = { sig: insp.sig, at: insp.at }; }
       if (cached) { cached.mode = 'live'; state.checkedAt = cached.checked || Date.parse(cached.at); apply(cached); }
       check(false);
     });

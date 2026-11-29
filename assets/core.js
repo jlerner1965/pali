@@ -38,6 +38,22 @@
     'Nonbldg-Demolition': 'Non-building demolition'
   };
 
+  // Construction stage, read from the city's inspection records for the home's permits.
+  var BUILD = ['Not started', 'Foundation', 'Framing', 'Rough-in', 'Insulation and drywall', 'Final inspections', 'Finished'];
+  var INSPECTION_CLASS = {
+    'Footing/Foundation/Slab': 1, 'Excavation/Setback/Form/Re-Bar': 1, 'Piling/Pier/Caisson': 1, 'Deputy Reinf. Concrete': 1,
+    'Floor/Roof Diaphrgm/Shear Wall': 2, 'Wood Frame': 2, 'Structural Steel Frame': 2, 'Reinforced Concrete Frame': 2,
+    'Light Gage Steel Frame': 2, 'Reinforced Masonry Frame': 2, 'Deputy Wood Construction': 2,
+    'BUILDING-Rough-Frame': 3, 'ELECTRICAL-Rough': 3, 'HVAC-Rough': 3, 'Rough-Elec/Plmb/HVAC': 3, 'Green Building Rough': 3,
+    'Insulation': 4, 'Drywall Nailing': 4, 'Interior/Exterior Lathing': 4,
+    'Final': 5, 'ELECTRICAL-Final': 5, 'PLUMBING-Final': 5, 'HVAC-Final': 5, 'Green Building Final': 5, 'CofO Issuance': 5
+  };
+  // Results that mean the inspector signed off at least part of the work.
+  var PASSED = ['Approved', 'Partial Approval', 'Conditional Approval', 'OK to Issue CofO', 'OK for CofO', 'CofO Issued', 'CofO in Progress', 'Permit Finaled', 'Approved Pending GreenApproval'];
+  // Results that are bookings or cancellations rather than a visit.
+  var NOT_A_VISIT = ['Insp Scheduled', 'Insp Cancelled', 'Cancelled', 'Not Applicable', 'Not Required'];
+  var STALLED_DAYS = 120, NOT_STARTED_DAYS = 180;
+
   function d10(s) { return s ? String(s).slice(0, 10) : ''; }
   function dayNum(s) { return Date.parse(s + 'T00:00:00Z') / 864e5; }
   function rank(status) { return Object.prototype.hasOwnProperty.call(RANK, status) ? RANK[status] : -1; }
@@ -115,8 +131,48 @@
     };
   }
 
+  // Inspection permit numbers use spaces where permit records use dashes.
+  function permitKey(p) { return String(p || '').trim().replace(/\s+/g, '-'); }
+  // passRows: {permit, inspection, f} = first passed date per permit and inspection type.
+  // lastRows: {permit, d, n} = latest visit and number of visits per permit.
+  // Returns permit -> [foundation, framing, rough-in, close-in, finals, last visit, visits].
+  function progressFromRows(passRows, lastRows) {
+    var out = {};
+    var slot = function (p) { var k = permitKey(p); return out[k] || (out[k] = ['', '', '', '', '', '', 0]); };
+    (passRows || []).forEach(function (r) {
+      var c = INSPECTION_CLASS[r.inspection], d = d10(r.f);
+      if (!c || !d) return;
+      var a = slot(r.permit);
+      if (!a[c - 1] || d < a[c - 1]) a[c - 1] = d;
+    });
+    (lastRows || []).forEach(function (r) {
+      var a = slot(r.permit), d = d10(r.d);
+      if (d > a[5]) a[5] = d;
+      a[6] += +r.n || 0;
+    });
+    return out;
+  }
+
+  // The inspection queries for a list of permit numbers, in URL-sized batches.
+  var INSPECTIONS = 'https://data.lacity.org/resource/9w5z-rg2h.json';
+  function quoted(list) { return list.map(function (v) { return "'" + String(v).replace(/'/g, "''") + "'"; }).join(','); }
+  function inspectionQueries(permits, size) {
+    var out = [];
+    for (var i = 0; i < permits.length; i += size || 150) {
+      var inList = 'permit in (' + quoted(permits.slice(i, i + (size || 150)).map(function (p) { return String(p).replace(/-/g, ' '); })) + ')';
+      out.push({
+        pass: { $select: 'permit,inspection,min(inspection_date) as f', $group: 'permit,inspection', $limit: '50000',
+          $where: inList + ' AND inspection_result in (' + quoted(PASSED) + ')' },
+        last: { $select: 'permit,max(inspection_date) as d,count(*) as n', $group: 'permit', $limit: '50000',
+          $where: inList + ' AND inspection_result not in (' + quoted(NOT_A_VISIT) + ')' }
+      });
+    }
+    return out;
+  }
+
   // One row per address with a new single-family-home permit.
-  function buildHomes(records) {
+  // `progress` (optional) is the map from progressFromRows; with it each home gets `build`.
+  function buildHomes(records, progress) {
     var homes = new Map();
     var adus = new Set();
     records.forEach(function (r) {
@@ -148,8 +204,30 @@
       var val = ps.reduce(function (m, p) { return p.valuation !== null && p.valuation > m ? p.valuation : m; }, 0);
       var geo = ps.filter(function (p) { return p.lat !== null && p.lon !== null; })[0];
       var sqr = sq >= 400 ? roundHalfEven(sq) : null;
+      var build = null;
+      if (progress) {
+        var dates = ['', '', '', '', ''], lastVisit = '', visits = 0;
+        ps.forEach(function (p) {
+          var g = progress[p.permit];
+          if (!g) return;
+          for (var k = 0; k < 5; k++) if (g[k] && (!dates[k] || g[k] < dates[k])) dates[k] = g[k];
+          if (g[5] > lastVisit) lastVisit = g[5];
+          visits += g[6] || 0;
+        });
+        if (best.status === 'CofO in Progress' && !dates[4]) dates[4] = best.statusDate || '';
+        var idx = 0;
+        for (var q = 0; q < 5; q++) if (dates[q]) idx = q + 1;
+        var isDone = best.status === 'CofO Issued';
+        if (isDone) idx = 6;
+        build = {
+          idx: idx, label: BUILD[idx], dates: dates, last: lastVisit, visits: visits,
+          since: isDone ? cofo : idx ? dates[idx - 1] : first.issued,
+          est: '', idle: null, stalled: false, notStarted: false
+        };
+      }
       out.push({
         key: a,
+        build: build,
         address: titleCase(a),
         street: titleCase(streetOf(a)),
         stage: STAGE[best.status] || best.status,
@@ -178,7 +256,38 @@
     });
     var aduOnly = 0;
     adus.forEach(function (a) { if (!homes.has(a)) aduOnly++; });
-    return { homes: out, aduOnly: aduOnly };
+    var pace = progress ? project(out) : null;
+    return { homes: out, aduOnly: aduOnly, pace: pace };
+  }
+
+  // Estimated finish and stalled flags, from how long finished homes took after each stage.
+  // The finished homes so far are the quickest builds, so the estimates lean early.
+  function project(homes) {
+    var anchor = homes.reduce(function (m, h) {
+      var d = h.build && h.build.last > h.issued ? h.build.last : h.issued;
+      return d > m ? d : m;
+    }, '');
+    var remaining = [], samples = [];
+    for (var k = 0; k <= 5; k++) {
+      var spans = [];
+      homes.forEach(function (h) {
+        if (!h.build || h.build.idx !== 6 || !h.completed) return;
+        var from = k === 0 ? h.issued : h.build.dates[k - 1];
+        if (from && from <= h.completed) spans.push(dayNum(h.completed) - dayNum(from));
+      });
+      remaining.push(spans.length >= 5 ? Math.round(median(spans)) : null);
+      samples.push(spans.length);
+    }
+    homes.forEach(function (h) {
+      var b = h.build;
+      if (!b || b.idx === 6) return;
+      var lastSeen = b.last && b.last > h.issued ? b.last : h.issued;
+      b.idle = Math.max(0, Math.round(dayNum(anchor) - dayNum(lastSeen)));
+      b.notStarted = b.idx === 0 && b.idle >= NOT_STARTED_DAYS;
+      b.stalled = b.idx > 0 && b.idle >= STALLED_DAYS;
+      if (remaining[b.idx] !== null && b.since && !b.stalled && !b.notStarted) b.est = addDays(b.since, remaining[b.idx]);
+    });
+    return { anchor: anchor, remaining: remaining, samples: samples };
   }
 
   function median(arr) {
@@ -235,7 +344,19 @@
       return b.permitted - a.permitted || (a.street < b.street ? -1 : 1);
     });
 
+    var hasBuild = homes.length > 0 && !!homes[0].build;
+    var pipeline = BUILD.map(function (label, i) {
+      return { idx: i, label: label, n: hasBuild ? homes.filter(function (h) { return h.build.idx === i; }).length : 0 };
+    });
+    var active = hasBuild ? homes.filter(function (h) { return h.build.idx < 6; }) : [];
+
     return {
+      hasBuild: hasBuild,
+      pipeline: pipeline,
+      started: active.filter(function (h) { return h.build.idx > 0; }).length,
+      stalled: active.filter(function (h) { return h.build.stalled; }).length,
+      notStarted: active.filter(function (h) { return h.build.notStarted; }).length,
+      inFinals: active.filter(function (h) { return h.build.idx === 5; }).length,
       homes: homes.length,
       finished: done.length,
       pctPermitted: destroyed ? Math.round((1000 * homes.length) / destroyed) / 10 : null,
@@ -267,22 +388,28 @@
     var out = [];
     homes.forEach(function (h) {
       if (h.issued && h.issued >= since) out.push({ date: h.issued, type: 'permit', home: h });
-      if (h.stage === 'Final inspections' && h.statusDate && h.statusDate >= since) out.push({ date: h.statusDate, type: 'final', home: h });
+      if (h.build) {
+        h.build.dates.forEach(function (d, k) {
+          if (d && d >= since) out.push({ date: d, type: k === 0 ? 'ground' : k === 4 ? 'final' : 'build', step: k + 1, home: h });
+        });
+      } else if (h.stage === 'Final inspections' && h.statusDate && h.statusDate >= since) out.push({ date: h.statusDate, type: 'final', step: 5, home: h });
       if (h.stage === 'Finished' && h.completed && h.completed >= since) out.push({ date: h.completed, type: 'finished', home: h });
     });
-    var order = { finished: 0, final: 1, permit: 2 };
+    var order = { finished: 0, final: 1, build: 2, ground: 3, permit: 4 };
     out.sort(function (x, y) {
       if (x.date !== y.date) return x.date < y.date ? 1 : -1;
       if (x.type !== y.type) return order[x.type] - order[y.type];
+      if (x.step !== y.step) return (y.step || 0) - (x.step || 0);
       return x.home.address < y.home.address ? -1 : 1;
     });
     return out;
   }
 
   // Compact record of what a visitor has already seen: address key -> stage.
+  function stageOf(h) { return h.build ? h.build.label : h.stage; }
   function seenMap(homes) {
     var m = {};
-    homes.forEach(function (h) { m[h.key] = h.stage; });
+    homes.forEach(function (h) { m[h.key] = stageOf(h); });
     return m;
   }
   // What changed against an earlier seenMap: brand-new homes and homes whose stage moved.
@@ -291,7 +418,7 @@
     if (!prev) return { added: added, moved: moved };
     homes.forEach(function (h) {
       if (!Object.prototype.hasOwnProperty.call(prev, h.key)) added.push(h);
-      else if (prev[h.key] !== h.stage) moved.push({ home: h, from: prev[h.key] });
+      else if (prev[h.key] !== stageOf(h) && (BUILD.indexOf(prev[h.key]) !== -1) === !!h.build) moved.push({ home: h, from: prev[h.key] });
     });
     return { added: added, moved: moved };
   }
@@ -303,6 +430,8 @@
     normAddr: normAddr, streetOf: streetOf, titleCase: titleCase,
     fromSoda: fromSoda, fromSnapshot: fromSnapshot,
     buildHomes: buildHomes, stats: stats, median: median,
+    BUILD: BUILD, PASSED: PASSED, NOT_A_VISIT: NOT_A_VISIT, STALLED_DAYS: STALLED_DAYS, NOT_STARTED_DAYS: NOT_STARTED_DAYS,
+    INSPECTIONS: INSPECTIONS, inspectionQueries: inspectionQueries, progressFromRows: progressFromRows, permitKey: permitKey, stageOf: stageOf,
     activity: activity, seenMap: seenMap, changes: changes, addDays: addDays, eo1Of: eo1Of
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

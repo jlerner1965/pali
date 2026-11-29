@@ -77,6 +77,7 @@
 <nav class="secnav" aria-label="Sections">
   <div class="wrap">
     <ul>
+      <li><a href="#pipeline">Build stages</a></li>
       <li><a href="#new">What's new</a></li>
       <li><a href="#lookup">Homes and map</a></li>
       <li><a href="#pace">Pace</a></li>
@@ -91,12 +92,37 @@
 
 <main class="wrap">
 
+  <section class="sec" id="pipeline">
+    <h2>Where every rebuild stands</h2>
+    <p class="note">A permit says a home may be built. The city's inspection records say how far it has got. Each home is placed at the furthest kind of inspection it has passed, fully or in part. Select a stage to list its homes.</p>
+    <div class="grid2">
+      <div>
+        <div class="hbars" id="pipeline-bars"><p class="note" id="pipeline-wait">Loading inspection records…</p></div>
+      </div>
+      <div class="leads" id="leads" hidden>
+        <button type="button" class="lead" data-lead="Final inspections">
+          <b data-k="in-finals">57</b><span>in final inspections</span>
+          <small>Next to finish. Finished homes took a median of <span data-k="finals-days">43</span> days from here.</small>
+        </button>
+        <button type="button" class="lead" data-lead="stalled">
+          <b data-k="stalled">90</b><span>stalled builds</span>
+          <small>Construction started, then no inspection visit for <span data-k="stalled-days">120</span> days or more.</small>
+        </button>
+        <button type="button" class="lead" data-lead="notstarted">
+          <b data-k="not-started">75</b><span>permitted, never started</span>
+          <small>Permit in hand for <span data-k="notstarted-days">180</span> days or more and no inspection yet.</small>
+        </button>
+      </div>
+    </div>
+    <p class="note" style="margin-top:14px">Estimated finish dates use how long the <span data-k="finished">77</span> finished homes took after reaching the same stage. Those were the quickest builds, so read the estimates as early. A stalled or unstarted home gets no estimate.</p>
+  </section>
+
   <section class="sec" id="new">
     <div class="sechead">
       <h2>What's new</h2>
       <button type="button" class="btn sm" id="copy-update">Copy client update</button>
     </div>
-    <p class="note">Every new-home permit, home entering final inspections and home finished, newest first. Dates are the city's; it publishes in batches, so the newest records can trail today by a few days.</p>
+    <p class="note">Every new-home permit, construction milestone and finished home, newest first. Dates are the city's; it publishes in batches, so the newest records can trail today by a few days.</p>
     <div class="since" id="since" hidden>
       <span id="since-text"></span>
       <span class="since-actions">
@@ -104,6 +130,17 @@
         <button type="button" class="btn sm" id="since-seen">Mark as seen</button>
       </span>
     </div>
+    <div class="farm" id="farm" hidden></div>
+    <details class="panel" id="alerts">
+      <summary>Get alerts</summary>
+      <div class="panel-body">
+        <p><b>On this device.</b> Get a notification when the page finds new activity while it is open in a tab, even in the background.</p>
+        <p><button type="button" class="btn sm" id="notify">Turn on notifications</button> <span class="note" id="notify-note"></span></p>
+        <p><b>Anywhere, as a feed.</b> This address always lists the latest activity<span id="feed-scope"></span>. Add it to a feed reader, Outlook or Slack, or give it to a feed-to-email service to receive each item by email.</p>
+        <p class="feedurl"><input type="text" id="feed-url" readonly aria-label="Feed address"> <button type="button" class="btn sm" id="feed-copy">Copy feed address</button></p>
+        <p class="note">The feed follows your watchlist as it is right now. Copy it again after you change the watchlist.</p>
+      </div>
+    </details>
     <div class="chips" role="group" aria-label="Activity period">
       <button type="button" class="chip" data-range="7" aria-pressed="false">Latest 7 days</button>
       <button type="button" class="chip" data-range="30" aria-pressed="true">30 days</button>
@@ -111,6 +148,7 @@
       <span class="chipsep" aria-hidden="true"></span>
       <button type="button" class="chip" data-kind="" aria-pressed="true">All</button>
       <button type="button" class="chip" data-kind="permit" aria-pressed="false">Permits</button>
+      <button type="button" class="chip" data-kind="ground" aria-pressed="false">Broke ground</button>
       <button type="button" class="chip" data-kind="final" aria-pressed="false">Final inspections</button>
       <button type="button" class="chip" data-kind="finished" aria-pressed="false">Finished</button>
     </div>
@@ -126,9 +164,16 @@
       <input id="q" type="search" placeholder="e.g. Haverford, 1047 Embury, Via de la Paz" aria-label="Search addresses" autocomplete="off" inputmode="search">
       <select id="stage" aria-label="Stage">
         <option value="">Any stage</option>
-        <option value="Permit issued">Permit issued</option>
+        <option value="Not started">Not started</option>
+        <option value="active">Under construction (any stage)</option>
+        <option value="Foundation">Foundation</option>
+        <option value="Framing">Framing</option>
+        <option value="Rough-in">Rough-in</option>
+        <option value="Insulation and drywall">Insulation and drywall</option>
         <option value="Final inspections">Final inspections</option>
         <option value="Finished">Finished</option>
+        <option value="stalled">Stalled builds</option>
+        <option value="notstarted">Permitted, never started</option>
       </select>
       <select id="since-sel" aria-label="Permit issued within">
         <option value="">Permit issued any time</option>
@@ -143,6 +188,8 @@
         <option value="sqft">Largest home</option>
         <option value="valuation">Highest declared valuation</option>
         <option value="wait">Longest permit wait</option>
+        <option value="closest">Closest to finishing</option>
+        <option value="idle">Longest without an inspection</option>
         <option value="address">Street, A to Z</option>
       </select>
     </div>
@@ -156,16 +203,40 @@
     <p class="note"><span id="homes-count" aria-live="polite">Loading…</span></p>
     <p class="actions">
       <button type="button" class="btn sm" id="export">Download CSV</button>
+      <button type="button" class="btn sm" id="print-report">Print report</button>
       <button type="button" class="btn sm" id="copy-link">Copy link to this view</button>
+      <button type="button" class="btn sm" id="share-watch" hidden>Share watchlist</button>
+      <button type="button" class="btn sm" id="watch-street" hidden></button>
       <button type="button" class="btn sm" id="map-toggle" aria-expanded="true" aria-controls="map-wrap">Hide map</button>
     </p>
+    <div class="since" id="shared" hidden>
+      <span id="shared-text"></span>
+      <span class="since-actions">
+        <button type="button" class="btn sm" id="shared-add">Add all to my watchlist</button>
+        <button type="button" class="btn sm" id="shared-close">Close shared list</button>
+      </span>
+    </div>
+    <details class="panel" id="brand">
+      <summary>Your name on reports</summary>
+      <div class="panel-body">
+        <p class="note">Shown at the top of printed reports. Saved in this browser only.</p>
+        <div class="brandgrid">
+          <label>Name <input type="text" id="b-name" autocomplete="name"></label>
+          <label>Brokerage <input type="text" id="b-firm" autocomplete="organization"></label>
+          <label>Phone or email <input type="text" id="b-contact"></label>
+          <label>License no. <input type="text" id="b-lic"></label>
+          <label>Logo <input type="file" id="b-logo" accept="image/png,image/jpeg,image/webp"></label>
+        </div>
+        <p><button type="button" class="btn sm" id="b-clear">Remove my details</button></p>
+      </div>
+    </details>
     <div id="map-wrap">
       <div id="map" role="region" aria-label="Map of homes in the current list"></div>
-      <div class="key"><span><i class="k-perm"></i>Permit issued</span><span><i class="k-final"></i>Final inspections</span><span><i class="k-fin"></i>Finished</span><span id="map-note"></span></div>
+      <div class="key"><span><i class="k-none"></i>Not started</span><span><i class="k-perm"></i>Under construction</span><span><i class="k-final"></i>Final inspections</span><span><i class="k-fin"></i>Finished</span><span id="map-note"></span></div>
     </div>
     <div class="scroll">
       <table class="stack" id="homes-table">
-        <thead><tr><th>Address</th><th>Stage</th><th>Permit issued</th><th class="r">Days to permit</th><th>Finished</th><th class="r">Sq ft</th><th class="r">Declared valuation</th><th>Permit no.</th></tr></thead>
+        <thead><tr><th>Address</th><th>Stage</th><th>Permit issued</th><th>Last inspection</th><th>Finished or estimate</th><th class="r">Sq ft</th><th class="r">Declared valuation</th><th>Permit no.</th></tr></thead>
         <tbody id="homes-body"></tbody>
       </table>
     </div>
@@ -296,7 +367,8 @@
       <ul>
         <li>Source: LADBS “Building Permits Issued from 2020 to Present” (City of LA open data), read live in your browser and re-checked every 5 minutes while the page is open. Permits whose description includes “2025 WILDFIRE REBUILD”, type New Building, use Single-Family Dwelling, ZIP 90272. If the city's server doesn't answer, the page shows a saved copy and says so.</li>
         <li>One home per address. Dates come from the address's first new-home permit.</li>
-        <li>Finished means the city issued a certificate of occupancy. Final inspections means a certificate is in progress.</li>
+        <li>Finished means the city issued a certificate of occupancy.</li>
+        <li>Build stage comes from LADBS inspection records for the home's new-building permits (ADU permits left out). A home is placed at the furthest group it has an inspection passed in, fully, partly or conditionally: foundation (footing, excavation, piles), framing (shear wall, frame), rough-in (rough frame, electrical, HVAC), insulation and drywall (insulation, drywall, lathing), final inspections (any final). “Stalled” means construction began and no inspector has visited for 120 days. “Never started” means 180 days with a permit and no inspection. These are readings of public records, not statements about any owner's plans.</li>
         <li>Wait is the application date to the issue date, for applications filed after Jan 7, 2025.</li>
         <li>Left out: Malibu and unincorporated county areas, Mandeville Canyon (ZIP 90049), repair-only projects, plans still in review, and <span data-k="adu-only">128</span> addresses with only an ADU permit.</li>
         <li>The share of destroyed homes uses the <a id="destroyed-link" href="https://www.yahoo.com/news/six-months-fires-more-800-100000120.html">LA Times count</a> of about 4,700 destroyed residential properties. Other estimates for the Palisades run higher.</li>
@@ -307,6 +379,7 @@
   </section>
 </main>
 
+<div id="report" aria-hidden="true"></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <footer class="wrap">
