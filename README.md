@@ -46,6 +46,7 @@ scripts/refresh-snapshot.mjs   pulls the saved copy (also the deploy build)
 api/feed.js                    RSS feed of activity, a Vercel function
 package.json                   build script only, no dependencies
 vercel.json
+robots.txt, sitemap.xml        for search engines; hold the site address
 ```
 
 ## Run locally

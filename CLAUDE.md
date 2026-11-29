@@ -12,4 +12,5 @@ Static site with no installed dependencies (the map loads Leaflet from cdnjs at 
 - Stage wording matters: stages, "stalled" and "never started" are readings of public inspection records. Don't word them as claims about an owner's intentions (no "likely to sell").
 - `api/feed.js` is the only server code. It requires `assets/core.js`, so keep `core.js` free of browser-only APIs.
 - Test at 390px and 1280px wide. The address table turns into stacked cards under 640px.
+- The site address appears in `index.html` (canonical, `og:url`, JSON-LD), `robots.txt` and `sitemap.xml`. Change all of them together if the domain changes.
 - The footer must keep saying this is an independent concept project, not affiliated with the City of Los Angeles.
